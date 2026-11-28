@@ -10,12 +10,33 @@ const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: 'utf8', env: cleanEnv(), shell: process.platform === 'win32' });
 
 /**
+ * A copy of the repository as far as packing needs it (the package and the kit it bundles), so that prepack,
+ * which writes kit/ into the package, and postpack, which removes it, never touch the tree the other test files
+ * run from: an `aiws init` started while kit/ existed would copy from it while postpack deletes it.
+ */
+function packTree() {
+  const repo = path.resolve(CLI_ROOT, '..', '..', '..');
+  const tree = tempDir('aiws-packtree-');
+  const cli = path.join(tree, 'aiws', 'adapters', 'cli');
+  for (const part of ['config', 'agents', 'skills', 'templates', 'docs']) {
+    const src = path.join(repo, 'aiws', part);
+    if (fs.existsSync(src)) fs.cpSync(src, path.join(tree, 'aiws', part), { recursive: true });
+  }
+  fs.copyFileSync(path.join(repo, 'AGENTS.md'), path.join(tree, 'AGENTS.md'));
+  for (const part of ['bin', 'src', 'tool', 'package.json', 'README.md', 'LICENSE']) {
+    fs.cpSync(path.join(CLI_ROOT, part), path.join(cli, part), { recursive: true });
+  }
+  return cli;
+}
+
+/**
  * What a person gets from npm: the package packed from this repository (prepack bundles the kit), installed
  * into an empty folder, and `aiws init` run from that installation and nowhere near the repository.
  */
 test('the packed package carries the kit, and aiws init from it creates a whole workspace', () => {
   const packDir = tempDir('aiws-pack-');
-  const packed = run(npm, ['pack', '--pack-destination', packDir, '--json'], CLI_ROOT);
+  const cli = packTree();
+  const packed = run(npm, ['pack', '--pack-destination', packDir, '--json'], cli);
   assert.equal(packed.status, 0, packed.stdout + packed.stderr);
   const [info] = JSON.parse(packed.stdout);
   const files = info.files.map((f) => f.path);
@@ -35,7 +56,7 @@ test('the packed package carries the kit, and aiws init from it creates a whole 
   }
   assert.ok(!files.some((f) => f.startsWith('test/') || f.startsWith('kit/work')), 'no tests, no work directory');
   // the bundled kit is not left in the working tree
-  assert.ok(!fs.existsSync(path.join(CLI_ROOT, 'kit')), 'postpack removes kit/');
+  assert.ok(!fs.existsSync(path.join(cli, 'kit')), 'postpack removes kit/');
 
   const installDir = tempDir('aiws-install-');
   fs.writeFileSync(path.join(installDir, 'package.json'), '{"name":"consumer","private":true}\n');
