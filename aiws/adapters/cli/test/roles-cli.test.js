@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorkspace, aiws, ok, state, git } from './helpers.js';
-import { as, withRoles } from './roles-helpers.js';
+import { as, join, withRoles } from './roles-helpers.js';
 
 
 test('without roles.yaml anyone may approve, as before', () => {
@@ -42,6 +42,7 @@ test('the approval record carries the email of the approver', () => {
 test('an email that is not in roles.yaml may not start or run a requirement; a listed bot may', () => {
   const root = makeWorkspace({ discover: true });
   withRoles(root);
+  join(root, 'stranger@else.where'); // joined, so the refusal comes from the roles
   let r = aiws(root, ['new', 'REQ-001'], as('stranger@else.where'));
   assert.equal(r.status, 3, r.out);
   assert.match(r.out, /may not run 'new'/);

@@ -209,3 +209,20 @@ export function hasFinalSay(cfg, email, team) {
   for (const r of rolesOf(cfg, email, team)) if (cfg.roles[r]?.finalSay) return true;
   return false;
 }
+
+/** The teams where `email` holds a role of its own (project-wide roles left out), each with those roles. */
+export function teamRolesOf(cfg, email) {
+  const e = String(email ?? '').trim().toLowerCase();
+  const out = {};
+  if (!e) return out;
+  for (const [team, body] of Object.entries(cfg.teams)) {
+    const roles = Object.keys(body).filter((r) => body[r].includes(e));
+    if (roles.length) out[team] = roles;
+  }
+  return out;
+}
+
+/** True when `email` holds any role, project-wide or in a team. */
+export function hasAnyRole(cfg, email) {
+  return rolesOf(cfg, email, null).size > 0 || Object.keys(teamRolesOf(cfg, email)).length > 0;
+}

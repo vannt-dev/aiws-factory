@@ -35,6 +35,8 @@ import { loadRolesFromDisk, rolesOf, hasFinalSay } from './roles.js';
 import { gateNeeds, gateProgress, waitingFor, missingRoles, gateWaiting } from './gate.js';
 import { remoteFor, pullBranch, pushVote } from './approvalsync.js';
 import { requireHuman, requirePermission, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
+import { recordJoined } from './joined.js';
+import { waitingOn, whoamiLines, noRightsWarning } from './whoami.js';
 import { buildPrompt } from './prompt.js';
 import { buildTrace, traceMarkdown } from './trace.js';
 import { runStats, statsLine, workspaceStats, statsText, estimateFromHistory, estimateText } from './stats.js';
@@ -535,6 +537,7 @@ export function discover({ branch, since } = {}) {
 export function status(req) {
   const ws = Workspace.open();
   ws.warnKitVersion();
+  warnNoRights(ws);
   const reqs = req ? [assertReqId(req)] : listReqs(ws);
   const lock = G.isRepo(ws.root) ? Lock.readLock(ws.root) : null;
   if (!reqs.length) {
@@ -592,6 +595,7 @@ export function status(req) {
 /** `aiws stats`: every requirement of aiws/work/ with its runs, time and cost, and the cost of each phase across them. */
 export function stats() {
   const ws = Workspace.open();
+  warnNoRights(ws);
   log(statsText(workspaceStats(ws)));
 }
 
@@ -1385,6 +1389,7 @@ export function prompt(req, phase, { task } = {}) {
 export function report(req, { out } = {}) {
   assertReqId(req);
   const ws = Workspace.open();
+  warnNoRights(ws);
   const st = loadState(ws, req);
   const html = renderHtml(buildReport(ws, st));
   const file = out ? path.resolve(out) : path.join(ws.workDir(req), 'report.html');
@@ -1400,15 +1405,17 @@ export function report(req, { out } = {}) {
  * aiws/work/board.html), with each requirement's report written fresh beside it so the links work.
  * `aiws board --serve [--port N]`: the same page served on 127.0.0.1, rendered again on every request.
  */
-export async function board({ out, serve, port, thisCheckout = false } = {}) {
+export async function board({ out, serve, port, thisCheckout = false, mine = false } = {}) {
   const otherWorktrees = !thisCheckout;
   const ws = Workspace.open();
   ws.warnKitVersion();
+  warnNoRights(ws);
+  const only = mine ? mineFilter(ws) : null;
   if (serve) {
     if (out !== undefined) throw new AiwsError('--out writes the board to a file; --serve serves it instead. Use one of them.');
     const n = port === undefined ? DEFAULT_PORT : Number(port);
     if (!Number.isInteger(n) || n < 1 || n > 65535) throw new AiwsError(`Invalid port '${port}': pass a number from 1 to 65535.`);
-    const server = boardServer(ws.root, { otherWorktrees });
+    const server = boardServer(ws.root, { otherWorktrees, only });
     try {
       await listenBoard(server, n);
     } catch (e) {
@@ -1424,7 +1431,7 @@ export async function board({ out, serve, port, thisCheckout = false } = {}) {
   }
   if (port !== undefined) throw new AiwsError('--port goes with --serve.');
   const file = out ? path.resolve(out) : path.join(ws.aiwsDir, 'work', 'board.html');
-  const data = buildBoard(ws, { otherWorktrees });
+  const data = buildBoard(ws, { otherWorktrees, only });
   // generated views: kept out of commits and of the clean-tree checks of the gates, like `aiws report`
   if (G.isRepo(ws.root)) {
     if (!out) G.excludeLocally(ws.root, '/aiws/work/board.html');
@@ -1454,12 +1461,62 @@ export async function board({ out, serve, port, thisCheckout = false } = {}) {
   for (const note of data.notes) log(`  ${note}`);
   const others = data.worktrees ? `, ${data.worktrees} other worktree(s) read` : '';
   log(`Board written: ${file} (${data.rows.length} requirement(s)${others}; reports refreshed beside them)`);
+  if (only) {
+    if (!data.rows.length) log('Nothing waits on you.');
+    for (const r of data.rows) log(`  ${r.req}  ${r.kept}  -> aiws gate ${r.req}`);
+  }
   return file;
+}
+
+/** `aiws board --mine`: keeps the requirements waiting on the current git email (any waiting one, roles off). */
+function mineFilter(ws) {
+  const cfg = loadRolesFromDisk(ws);
+  const email = currentEmail(ws.root);
+  return (rws, st) => waitingOn(rws, st, cfg, email);
+}
+
+/** Read-only commands still run for a person without rights, with a one-line warning (roles.yaml on). */
+function warnNoRights(ws) {
+  const w = noRightsWarning(ws);
+  if (w) warn(w);
+}
+
+/**
+ * `aiws join [--email E]`: a new member's first command. Sets the git email of this repository when given,
+ * records the email as joined on this machine (the git common dir, shared by every worktree) and shows
+ * what `aiws whoami` shows. Until then, roles.yaml refuses every command that changes something.
+ */
+export function join({ email } = {}) {
+  if (inAiSession()) throw new AiwsError("'join' is a human-only command and refuses to run inside an AI session.", 3);
+  const ws = Workspace.open();
+  const given = email === undefined ? null : String(email).trim();
+  if (given !== null && !/^[^\s@<>]+@[^\s@<>]+$/.test(given)) {
+    throw new AiwsError(`'${given}' is not an email address: aiws join --email you@company.com`);
+  }
+  if (given) {
+    G.git(ws.root, ['config', 'user.email', given]);
+    log(`git email of this repository set to ${given}.`);
+  }
+  const cfg = loadRolesFromDisk(ws);
+  if (!cfg) return log('Roles are off (no aiws/config/roles.yaml): nothing to join, every command is open to everyone.');
+  const who = given ? given.toLowerCase() : currentEmail(ws.root);
+  if (!who) throw new AiwsError('git has no email for you: run `aiws join --email you@company.com`.');
+  if (!G.isRepo(ws.root)) throw new AiwsError('aiws join records who joined in the git repository: run it inside one.');
+  recordJoined(ws.root, who);
+  log(`Joined as ${who}.`);
+  for (const line of whoamiLines(ws, who)) log(line);
+}
+
+/** `aiws whoami`: the git email, whether it joined, its roles per team, what it may run and what waits on it. */
+export function whoami() {
+  const ws = Workspace.open();
+  for (const line of whoamiLines(ws)) log(line);
 }
 
 export function trace(req, { write = true } = {}) {
   assertReqId(req);
   const ws = Workspace.open();
+  warnNoRights(ws);
   const st = loadState(ws, req);
   const tr = buildTrace(ws, st);
   const md = traceMarkdown(req, tr);

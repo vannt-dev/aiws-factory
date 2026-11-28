@@ -74,7 +74,7 @@ function lastActivity(ws, st) {
   }
 }
 
-function row(ws, req, run) {
+function row(ws, req, run, only) {
   let st;
   try {
     st = loadState(ws, req); // switches ws to the workflow profile of this requirement
@@ -84,7 +84,9 @@ function row(ws, req, run) {
   const stats = runStats(ws, req);
   const state = boardState(st, stats, run);
   const tasks = st.tasks ?? [];
+  const kept = only ? { kept: only(ws, st) } : {};
   return {
+    ...kept,
     req,
     title: st.title ?? '',
     state,
@@ -202,9 +204,10 @@ function dedupe(rows, runs) {
 /**
  * Every requirement of aiws/work/ of this checkout and, unless `otherWorktrees` is false, of the other
  * worktrees of the repository, with its state, sorted by what needs a person first, and the totals.
- * Each row says in `worktree` where it was read ({ root, path, branch, here }).
+ * Each row says in `worktree` where it was read ({ root, path, branch, here }). With `only(ws, st)`, the
+ * board keeps the requirements it returns a truthy value for (in `kept` of the row), as `aiws board --mine`.
  */
-export function buildBoard(ws, { otherWorktrees = true } = {}) {
+export function buildBoard(ws, { otherWorktrees = true, only = null } = {}) {
   const { list, notes } = checkouts(ws, { otherWorktrees });
   const runs = liveRuns(ws.root); // every worktree's, from the git common dir
   const found = [];
@@ -217,9 +220,9 @@ export function buildBoard(ws, { otherWorktrees = true } = {}) {
       notes.push(`${placeOf(c)} could not be read (${why(e)}): skipped.`);
       continue;
     }
-    for (const req of reqs) found.push({ ...row(cws, req, runs[req]), worktree: c });
+    for (const req of reqs) found.push({ ...row(cws, req, runs[req], only), worktree: c });
   }
-  const rows = dedupe(found, runs);
+  const rows = dedupe(found, runs).filter((r) => !only || r.kept);
   const order = (r) => BOARD_STATES.indexOf(r.state);
   rows.sort((a, b) => order(a) - order(b) || a.req.localeCompare(b.req, 'en', { numeric: true }));
   const by_state = {};
@@ -227,6 +230,7 @@ export function buildBoard(ws, { otherWorktrees = true } = {}) {
   const costs = rows.map((r) => r.cost_usd).filter((c) => typeof c === 'number');
   return {
     rows,
+    ...(only ? { only: true } : {}),
     worktrees: list.filter((c) => !c.here).length,
     notes,
     totals: {
@@ -366,7 +370,9 @@ export function renderBoard(board, { generatedAt = new Date().toISOString(), rep
       '</p>'
   );
   for (const note of board.notes ?? []) parts.push(`<p class="muted note">${esc(note)}</p>`);
-  if (!board.rows.length) {
+  if (!board.rows.length && board.only) {
+    parts.push('<p>Nothing waits on you (<code>aiws board --mine</code>).</p>');
+  } else if (!board.rows.length) {
     parts.push('<p>No requirements in aiws/work/ yet. Start one with <code>aiws new REQ-001</code>.</p>');
   } else {
     const cards = [
@@ -457,7 +463,7 @@ const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
  * two kinds of path and nothing else; no part of a URL is ever used as a file path: a report is found by
  * looking its id up among the requirements the board found. Read-only: GET and HEAD only, nothing is written.
  */
-export function boardServer(root, { refreshSeconds = 10, otherWorktrees = true } = {}) {
+export function boardServer(root, { refreshSeconds = 10, otherWorktrees = true, only = null } = {}) {
   return http.createServer((req, res) => {
     const send = (status, body, type = 'text/plain; charset=utf-8', extra = {}) => {
       res.writeHead(status, {
@@ -482,7 +488,7 @@ export function boardServer(root, { refreshSeconds = 10, otherWorktrees = true }
       const ws = new Workspace(root); // config read again too, so a change shows on the next request
       const html = 'text/html; charset=utf-8';
       if (pathname === '/' || pathname === '/board.html') {
-        const board = buildBoard(ws, { otherWorktrees });
+        const board = buildBoard(ws, { otherWorktrees, only });
         return send(200, renderBoard(board, { refreshSeconds, reportHref: (r) => `/${r}/report.html` }), html);
       }
       const m = REPORT_PATH.exec(pathname);

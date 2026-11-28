@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AiwsError, readYaml, writeYaml, hashFile, nowIso, pad, run } from './util.js';
-import { loadRolesFromDisk, can, allowed, rolesGranting, holders } from './roles.js';
+import { loadRolesFromDisk, can, allowed, rolesGranting, holders, hasAnyRole } from './roles.js';
+import { hasJoined } from './joined.js';
 
 /** `aiws` subcommands only a human may run (they decide gates). Everything else may be driven by an assistant. */
-export const HUMAN_ONLY_COMMANDS = ['approve', 'reject', 'answer', 'redesign', 'resume', 'unlock', 'assign'];
+export const HUMAN_ONLY_COMMANDS = ['approve', 'reject', 'answer', 'redesign', 'resume', 'unlock', 'assign', 'join'];
 
 /** True when a bash_denylist entry such as "aiws approve" names a human-only command. */
 export function isHumanOnlyEntry(entry) {
@@ -58,9 +59,15 @@ export function currentEmail(root) {
   return email ? email : null;
 }
 
+export const NOT_JOINED = 'You have no rights in this project yet: run `aiws join --email <your email>` first (it shows your roles).';
+export const NO_ROLE_HINT =
+  'You have no rights in this project: ask the owner or techlead to add you to aiws/config/roles.yaml or ' +
+  'aiws/config/teams/<team>.yaml.';
+
 /**
- * Refuses `action` when roles.yaml is on and the person (their git email) holds no role allowing it for the
- * requirement's team. Returns { email, cfg } when roles are on, null when they are off.
+ * Refuses `action` when roles.yaml is on and the person (their git email) has not run `aiws join` on this
+ * machine, or holds no role allowing it for the requirement's team. Returns { email, cfg } when roles are on,
+ * null when they are off.
  */
 export function requirePermission(ws, action, { team = null } = {}) {
   const cfg = loadRolesFromDisk(ws);
@@ -73,13 +80,15 @@ export function requirePermission(ws, action, { team = null } = {}) {
       3
     );
   }
+  if (!hasJoined(ws.root, email)) throw new AiwsError(NOT_JOINED, 3);
   if (!can(cfg, email, team, action)) {
     const who = allowed(cfg, action, team);
     const where = team ? `requirements of team '${team}'` : 'this workspace';
     throw new AiwsError(
       `'${email}' may not run '${action}' for ${where}: it needs one of the roles ` +
         `${rolesGranting(cfg, action).join(', ') || '(none grants it)'}` +
-        `${who.length ? ` (held by ${who.join(', ')})` : ''}. Roles are set in aiws/config/roles.yaml.`,
+        `${who.length ? ` (held by ${who.join(', ')})` : ''}. Roles are set in aiws/config/roles.yaml.` +
+        `${hasAnyRole(cfg, email) ? '' : ` ${NO_ROLE_HINT}`}`,
       3
     );
   }

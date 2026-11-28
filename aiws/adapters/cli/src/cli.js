@@ -67,6 +67,10 @@ Requirement lifecycle
                                        only (--this-checkout: this checkout only)
   aiws board --serve [--port N]        the same page live on http://127.0.0.1:4319 (or port N), this computer
                                        only, rendered on every request and reloading every 10 s; Ctrl+C stops it
+  aiws board --mine                    only the requirements waiting on you: at a gate (design, pr) your roles
+                                       may approve, or at a question you may answer (with --out or --serve too)
+  aiws whoami                          your git email, whether you joined, your roles (project-wide and per
+                                       team), what you may run and the requirements waiting on you
 
 Human-only (refuse to run inside an AI session; confirm interactively or pass --yes)
   aiws gate REQ-001                    the decision that waits, as a menu: approve, reject, answer, open the
@@ -94,6 +98,10 @@ Human-only (refuse to run inside an AI session; confirm interactively or pass --
                                        its source lock released, its branch and work kept; nothing runs it again
   aiws unlock                          release a stale source lock
   aiws assign REQ-001 --team T         move a requirement to another team of aiws/config/roles.yaml
+  aiws join [--email E]                a new member's first command when aiws/config/roles.yaml is on: sets the
+                                       git email of this repository (with --email), records that you joined on
+                                       this machine and shows your roles; until then every command that changes
+                                       something refuses (no confirmation asked)
   aiws detect --write [--force]        merge the detected sides and commands into policies.yaml (configuration
                                        people own; no confirmation asked, but refused inside an AI session)
 
@@ -228,7 +236,19 @@ export async function main(argv) {
       C.report(a1, { out: flags.out });
       return 0;
     case 'board':
-      await C.board({ out: flags.out, serve: Boolean(flags.serve), port: flags.port, thisCheckout: Boolean(flags['this-checkout']) });
+      await C.board({
+        out: flags.out,
+        serve: Boolean(flags.serve),
+        port: flags.port,
+        thisCheckout: Boolean(flags['this-checkout']),
+        mine: Boolean(flags.mine),
+      });
+      return 0;
+    case 'whoami':
+      C.whoami();
+      return 0;
+    case 'join':
+      C.join({ email: flags.email });
       return 0;
     case 'gate':
       await C.gate(a1);

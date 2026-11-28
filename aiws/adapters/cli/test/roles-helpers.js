@@ -1,4 +1,5 @@
-import { writeFile, git } from './helpers.js';
+import YAML from 'yaml';
+import { writeFile, git, ok } from './helpers.js';
 
 // Project-wide roles only (teams come with `aiws new --team`).
 export const FLAT_ROLES = `
@@ -16,10 +17,34 @@ members:
 
 export const as = (email) => ({ env: { GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email } });
 
+/** Runs `aiws join --email` for each email, then gives the repository back its test identity. */
+export function join(root, ...emails) {
+  for (const e of emails) ok(root, ['join', '--email', e]);
+  git(root, ['config', 'user.email', 'tester@example.com']);
+}
+
+/** Every email a roles.yaml text (members and inline teams) or a team file lists. */
+function emailsOf(...texts) {
+  const out = new Set();
+  const add = (byRole) => {
+    for (const list of Object.values(byRole ?? {})) for (const e of list ?? []) out.add(String(e));
+  };
+  for (const t of texts) {
+    const raw = YAML.parse(t) ?? {};
+    if (raw.roles) {
+      add(raw.members);
+      for (const team of Object.values(raw.teams ?? {})) add(team);
+    } else add(raw);
+  }
+  return [...out];
+}
+
+/** Writes and commits roles.yaml; every email it lists joins, so only roles decide what they may do. */
 export function withRoles(root, text = FLAT_ROLES) {
   writeFile(root, 'aiws/config/roles.yaml', text);
   git(root, ['add', '-A']);
   git(root, ['commit', '-q', '-m', 'roles']);
+  join(root, ...emailsOf(text));
 }
 
 export const TEAM_ROLES = `
@@ -46,5 +71,6 @@ export function withTeams(root) {
   writeFile(root, 'aiws/config/teams/team-2.yaml', TEAM_2);
   git(root, ['add', '-A']);
   git(root, ['commit', '-q', '-m', 'roles and teams']);
+  join(root, ...emailsOf(TEAM_ROLES, TEAM_1, TEAM_2));
 }
 
