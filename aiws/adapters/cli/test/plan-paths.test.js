@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import YAML from 'yaml';
-import { makeWorkspace, writeFile } from './helpers.js';
+import { makeWorkspace, writeFile, tempDir } from './helpers.js';
 import { Workspace } from '../src/workspace.js';
 import { validatePlan } from '../src/validate.js';
 
@@ -51,7 +51,16 @@ test('a folder named without a glob is rejected with the glob to use', () => {
 });
 
 test('a workspace that is not a git repository skips the ignore check', () => {
-  const root = makeWorkspace();
-  fs.rmSync(path.join(root, '.git'), { recursive: true, force: true });
-  assert.deepEqual(problems(root, ['source-be/node_modules/pkg/index.js']), []);
+  // a copy that never was a repository (removing .git races with git's own background work on a busy machine),
+  // and git may not look above it: a repository there would apply this workspace's .gitignore
+  const root = tempDir('aiws-nogit-');
+  fs.cpSync(makeWorkspace(), root, { recursive: true, filter: (src) => path.basename(src) !== '.git' });
+  const ceiling = process.env.GIT_CEILING_DIRECTORIES;
+  process.env.GIT_CEILING_DIRECTORIES = path.dirname(root);
+  try {
+    assert.deepEqual(problems(root, ['source-be/node_modules/pkg/index.js']), []);
+  } finally {
+    if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+    else process.env.GIT_CEILING_DIRECTORIES = ceiling;
+  }
 });
