@@ -43,9 +43,23 @@ export function validateRoles(raw, teamFiles = {}) {
   const roleRef = (where, r) => {
     if (!known.has(r)) problems.push(`${where}: unknown role '${r}'`);
   };
+  // a value that must be a list: a string there would be read letter by letter, or not at all
+  const list = (value, where) => {
+    if (value === undefined || value === null) return [];
+    if (Array.isArray(value)) return value;
+    problems.push(`${where}: must be a list`);
+    return [];
+  };
+  const people = (body, where, file = false) => {
+    for (const [r, emails] of Object.entries(body ?? {})) {
+      roleRef(where, r);
+      if (!Array.isArray(emails))
+        problems.push(file ? `${where}: ${r} must be a list of emails` : `${where}.${r}: must be a list of emails`);
+    }
+  };
   for (const [name, def] of Object.entries(roles)) {
-    for (const a of def?.can ?? []) if (!ACTIONS.includes(a)) problems.push(`roles.${name}: unknown action '${a}'`);
-    for (const r of def?.inherits ?? []) roleRef(`roles.${name}.inherits`, r);
+    for (const a of list(def?.can, `roles.${name}.can`)) if (!ACTIONS.includes(a)) problems.push(`roles.${name}: unknown action '${a}'`);
+    for (const r of list(def?.inherits, `roles.${name}.inherits`)) roleRef(`roles.${name}.inherits`, r);
     if (def?.final_say !== undefined && typeof def.final_say !== 'boolean') problems.push(`roles.${name}: final_say must be true or false`);
   }
   // inheritance cycles, each reported once from its first role
@@ -60,22 +74,23 @@ export function validateRoles(raw, teamFiles = {}) {
       }
       return;
     }
-    for (const p of roles[r]?.inherits ?? []) if (known.has(p)) visit(p, [...trail, r]);
+    const parents = roles[r]?.inherits;
+    for (const p of Array.isArray(parents) ? parents : []) if (known.has(p)) visit(p, [...trail, r]);
   };
   for (const r of known) visit(r, []);
 
-  for (const r of Object.keys(raw.members ?? {})) roleRef('members', r);
+  people(raw.members, 'members');
   for (const [team, body] of Object.entries(raw.teams ?? {})) {
     if (!TEAM_NAME.test(team)) problems.push(`teams: team name '${team}' may only use letters, digits, - and _`);
-    for (const r of Object.keys(body ?? {})) roleRef(`teams.${team}`, r);
+    people(body, `teams.${team}`);
   }
   for (const [team, body] of Object.entries(teamFiles)) {
     if (!TEAM_NAME.test(team)) problems.push(`teams/${team}.yaml: team name '${team}' may only use letters, digits, - and _`);
     if (raw.teams && Object.hasOwn(raw.teams, team)) problems.push(`team '${team}' is declared in roles.yaml and teams/${team}.yaml`);
-    for (const r of Object.keys(body ?? {})) roleRef(`teams/${team}.yaml`, r);
+    people(body, `teams/${team}.yaml`, true);
   }
   for (const [gate, def] of Object.entries(raw.gates ?? {})) {
-    for (const r of def?.needs ?? []) roleRef(`gates.${gate}.needs`, r);
+    for (const r of list(def?.needs, `gates.${gate}.needs`)) roleRef(`gates.${gate}.needs`, r);
   }
   return problems;
 }
@@ -102,7 +117,11 @@ export function loadRoles(readFile, listTeams) {
     teamFiles[f.slice(0, -'.yaml'.length)] = parse(`teams/${f}`, readFile(`teams/${f}`) ?? '');
   }
   const problems = validateRoles(raw, teamFiles);
-  if (problems.length) throw new AiwsError(`aiws/config/roles.yaml is not valid:\n  ${problems.join('\n  ')}`);
+  if (problems.length) {
+    throw new AiwsError(
+      `the roles configuration (aiws/config/roles.yaml and aiws/config/teams/) is not valid:\n  ${problems.join('\n  ')}`
+    );
+  }
 
   const cfg = { roles: {}, members: {}, teams: {}, gates: {} };
   for (const [name, def] of Object.entries(raw.roles)) {
