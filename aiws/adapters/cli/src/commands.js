@@ -34,7 +34,7 @@ import { detectStacks, reportText } from './stacks.js';
 import { loadRolesFromDisk, rolesOf, hasFinalSay } from './roles.js';
 import { gateNeeds, gateProgress, waitingFor, missingRoles, gateWaiting } from './gate.js';
 import { remoteFor, pullBranch, pushVote } from './approvalsync.js';
-import { requireHuman, requirePermission, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
+import { requireHuman, requirePermission, requireMember, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
 import { recordJoined } from './joined.js';
 import { waitingOn, whoamiLines, noRightsWarning } from './whoami.js';
 import { buildPrompt } from './prompt.js';
@@ -127,6 +127,7 @@ const UPGRADE_GROUPS = [
  */
 export function upgrade({ dryRun = false, force = false } = {}) {
   const ws = Workspace.open();
+  if (!dryRun) requireMember(ws, 'upgrade');
   if (path.resolve(KIT_DIR) === ws.abs('aiws')) {
     throw new AiwsError(
       'This workspace is the kit itself (the aiws-factory repository): update it with git, there is nothing to upgrade from.'
@@ -186,6 +187,7 @@ export function upgrade({ dryRun = false, force = false } = {}) {
 
 export function sync(target = 'claude') {
   const ws = Workspace.open();
+  requireMember(ws, `sync ${target}`);
   const written = getAdapter(target).sync(ws);
   log(`Generated for ${target}:`);
   for (const f of written) log(`  ${f}`);
@@ -504,6 +506,7 @@ function budgetLine(budget) {
  */
 export function discover({ branch, since } = {}) {
   const ws = Workspace.open();
+  requireMember(ws, 'discover');
   let target = null;
   if (branch) {
     preflightAdapters(ws, ['discover']); // fail before creating a branch nobody will use
@@ -1677,6 +1680,7 @@ function indentTail(text, lines) {
  */
 export function detect({ write = false, force = false } = {}) {
   const ws = Workspace.open();
+  if (write) requireMember(ws, 'detect --write');
   const { sides, commands, report } = detectStacks(ws.root);
   log('Detected:');
   log(reportText(report));

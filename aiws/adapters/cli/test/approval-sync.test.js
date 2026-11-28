@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeWorkspace, aiws, ok, state, git, bareRepo, tempDir, mergeToMain } from './helpers.js';
-import { as, withTeams } from './roles-helpers.js';
+import { as, withTeams, join } from './roles-helpers.js';
 import { Workspace } from '../src/workspace.js';
 import { pushVote } from '../src/approvalsync.js';
 
@@ -26,6 +26,8 @@ function machine(origin) {
   git(dir, ['clone', '-q', '-c', 'core.autocrlf=false', origin, '.']);
   git(dir, ['config', 'user.name', 'Tester']);
   git(dir, ['config', 'user.email', 'tester@example.com']);
+  // each machine joins on its own (the joined list lives in its .git)
+  join(dir, 'ha@cty.vn', 'lan@cty.vn');
   return dir;
 }
 

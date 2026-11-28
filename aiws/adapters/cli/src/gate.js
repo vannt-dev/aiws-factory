@@ -95,6 +95,19 @@ export function requirePermission(ws, action, { team = null } = {}) {
   return { email, cfg };
 }
 
+/**
+ * Setup commands that change files (`sync`, `discover`, `upgrade`, `detect --write`) are no action of a role, but
+ * when roles are on they still need someone who joined and holds a role. Null when roles are off.
+ */
+export function requireMember(ws, what) {
+  const cfg = loadRolesFromDisk(ws);
+  if (!cfg) return null;
+  const email = currentEmail(ws.root);
+  if (!email || !hasJoined(ws.root, email)) throw new AiwsError(`'${what}': ${NOT_JOINED}`, 3);
+  if (!hasAnyRole(cfg, email)) throw new AiwsError(`'${what}': ${NO_ROLE_HINT}`, 3);
+  return { email, cfg };
+}
+
 /** The team recorded in a requirement's state.yaml, or null (no state yet, or no team). */
 export function teamOf(ws, req) {
   return readYaml(path.join(ws.workDir(req), 'state.yaml'))?.team ?? null;

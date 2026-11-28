@@ -1,6 +1,6 @@
 // `aiws whoami` and `aiws board --mine`: what the current person may do, and which requirements wait on them.
 import { ACTIONS, loadRolesFromDisk, rolesOf, teamRolesOf, can, hasAnyRole } from './roles.js';
-import { currentEmail, NOT_JOINED, NO_ROLE_HINT } from './gate.js';
+import { currentEmail, NOT_JOINED, NO_ROLE_HINT, gateNeeds, gateProgress } from './gate.js';
 import { joinedEntry } from './joined.js';
 import { buildBoard } from './board.js';
 
@@ -22,6 +22,14 @@ export function waitingOn(ws, st, cfg, email) {
   if (def.type === 'human_gate' && !atGate && def.gate !== 'question') return null;
   const action = atGate ? `approve.${def.gate}` : 'answer';
   if (cfg && !can(cfg, email, st.team ?? null, action)) return null;
+  if (atGate && gateNeeds(cfg, def.gate).length) {
+    // a gate with several people waits on those who have not voted yet and can fill a missing role
+    const p = gateProgress(ws, st, def.gate, cfg);
+    if (p.complete || p.votes.some((v) => v.email === String(email).toLowerCase())) return null;
+    const mine = rolesOf(cfg, email, st.team ?? null);
+    const role = p.missing.find((r) => mine.has(r));
+    return role ? `${action} as ${role} (${def.gate} gate)` : null;
+  }
   return atGate ? `${action} (${def.gate} gate)` : `${action} (a question waits)`;
 }
 

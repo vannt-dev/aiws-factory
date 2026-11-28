@@ -172,3 +172,12 @@ test('PR gate: a third vote after the gate is complete is refused', () => {
   assert.notEqual(r.status, 0);
   assert.match(r.out, /is in phase 'knowledge_update', not 'pr_approval'/);
 });
+
+test('board --mine: a requirement stops waiting on a person once they voted, and keeps waiting on the missing role', () => {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('binh@cty.vn'));
+  assert.match(ok(root, ['board', '--mine'], as('binh@cty.vn')).stdout, /Nothing waits on you/);
+  assert.match(ok(root, ['board', '--mine'], as('ha@cty.vn')).stdout, /REQ-001.*approve\.design as testlead/);
+  // lan (tester) may not approve the design at all
+  assert.match(ok(root, ['board', '--mine'], as('lan@cty.vn')).stdout, /Nothing waits on you/);
+});

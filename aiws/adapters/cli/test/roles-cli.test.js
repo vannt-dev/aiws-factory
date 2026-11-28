@@ -85,3 +85,17 @@ test('AIWS_USER does not grant a role', () => {
   const r = aiws(root, ['approve', 'REQ-001', 'design', '--yes'], { env: { ...as('dung@cty.vn').env, AIWS_USER: 'binh@cty.vn' } });
   assert.equal(r.status, 3, r.out);
 });
+
+test('setup commands that change files need a joined member when roles are on', () => {
+  const root = makeWorkspace({ discover: true });
+  withRoles(root);
+  for (const args of [['sync', 'claude'], ['discover'], ['upgrade'], ['detect', '--write']]) {
+    const r = aiws(root, args, as('stranger@else.where'));
+    assert.equal(r.status, 3, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, /no rights in this project yet/i, args.join(' '));
+  }
+  // looking is allowed: detect without --write and upgrade --dry-run change nothing
+  assert.equal(aiws(root, ['detect'], as('stranger@else.where')).status, 0);
+  assert.notEqual(aiws(root, ['upgrade', '--dry-run'], as('stranger@else.where')).status, 3);
+  ok(root, ['sync', 'claude'], as('dung@cty.vn'));
+});
