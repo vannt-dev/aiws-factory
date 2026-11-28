@@ -33,6 +33,7 @@ import YAML from 'yaml';
 import { detectStacks, reportText } from './stacks.js';
 import { loadRolesFromDisk, rolesOf, hasFinalSay } from './roles.js';
 import { gateNeeds, gateProgress, waitingFor, missingRoles, gateWaiting } from './gate.js';
+import { remoteFor, pullBranch, pushVote } from './approvalsync.js';
 import { requireHuman, requirePermission, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
 import { buildPrompt } from './prompt.js';
 import { buildTrace, traceMarkdown } from './trace.js';
@@ -670,12 +671,44 @@ function assertAt(st, def) {
   if (st.phase !== def.id) throw new AiwsError(`${st.req_id} is in phase '${st.phase}', not '${def.id}'.`);
 }
 
+/**
+ * At a gate that needs several people, with a remote: switches to the branch that holds the votes of this gate
+ * and brings it up to the remote (the requirement branch at the design gate, the knowledge branch at the PR
+ * gate once a first vote created it). Returns the remote to push the vote to, or null.
+ */
+function syncBeforeVote(req, gate) {
+  if (gate !== 'design' && gate !== 'pr') return null;
+  const ws = Workspace.open();
+  let cfg;
+  try {
+    cfg = loadRolesFromDisk(ws);
+  } catch {
+    return null; // the permission check reports a broken roles.yaml
+  }
+  if (!gateNeeds(cfg, gate).length) return null;
+  const remote = remoteFor(ws);
+  if (!remote) return null;
+  const local = YAML.parse(readTextIfExists(path.join(ws.workDir(req), 'state.yaml')) ?? 'null');
+  const reqBranch = local?.branch && !local.branch.endsWith('-knowledge') ? local.branch : `aiws/${req}`;
+  if (gate === 'design') pullBranch(ws, reqBranch, remote);
+  else if (!pullBranch(ws, knowledgeBranch(local ?? { req_id: req, branch: reqBranch }), remote) && !local) {
+    pullBranch(ws, reqBranch, remote);
+  }
+  return remote;
+}
+
 export async function approve(req, gate, opts = {}) {
   await requireHuman(`approve ${gate}`, req, opts);
+  // the votes of other machines first: the requirement (and its team) may only be on the remote
+  const remote = syncBeforeVote(req, gate);
   if (gate === 'design' || gate === 'pr') guard(req, `approve.${gate}`);
-  if (gate === 'design') return approveDesign(req, opts);
-  if (gate === 'pr') return approvePr(req, opts);
-  throw new AiwsError(`Unknown gate '${gate}'. Use: design | pr`);
+  if (gate === 'design') approveDesign(req, opts);
+  else if (gate === 'pr') approvePr(req, opts);
+  else throw new AiwsError(`Unknown gate '${gate}'. Use: design | pr`);
+  if (remote) {
+    const ws = Workspace.open();
+    pushVote(ws, G.currentBranch(ws.root), remote);
+  }
 }
 
 /**
@@ -773,11 +806,12 @@ function approvePr(req, opts) {
   let { ws, st } = openForHuman(req);
   const def = gateDef(ws, 'pr');
   assertAt(st, def);
-  const branchHead = G.revParse(ws.root, st.branch);
+  const remoteHead = G.revParse(ws.root, `${ws.runtime.pull_request?.remote ?? 'origin'}/${st.branch}`);
+  // another approver's machine may know the requirement branch only from the remote
+  const branchHead = G.revParse(ws.root, st.branch) ?? remoteHead;
   const base = st.base_branch ?? ws.baseBranch();
   if (!branchHead) throw new AiwsError(`Branch ${st.branch} not found.`);
   // the outside review of the head, before anything is fetched or recorded
-  const remoteHead = G.revParse(ws.root, `${ws.runtime.pull_request?.remote ?? 'origin'}/${st.branch}`);
   const review = checkReviewGate(ws, st, { branch: st.branch, heads: [branchHead, remoteHead].filter(Boolean) });
   if (review) log(`reviewproof: ${review.detail}`);
   // the ref the merge is checked on and the knowledge branch starts from: the local base, or its remote copy
@@ -965,7 +999,16 @@ export async function reject(req, gate, opts = {}) {
     throw new AiwsError(`--from-pr reads the review comments of the pull request: use it with \`aiws reject ${req} pr\`.`);
   if (!opts.message && !opts.fromPr) throw new AiwsError('reject needs feedback: -m "what must change" (at the PR gate also --from-pr)');
   await requireHuman(`reject ${gate}`, req, opts);
+  const remote = syncBeforeVote(req, gate);
   if (gate === 'design' || gate === 'pr') guard(req, `reject.${gate}`);
+  rejectHere(req, gate, opts);
+  if (remote) {
+    const ws = Workspace.open();
+    pushVote(ws, G.currentBranch(ws.root), remote);
+  }
+}
+
+function rejectHere(req, gate, opts) {
   const { ws, st } = openForHuman(req);
   const def = gateDef(ws, gate);
   assertAt(st, def);

@@ -10,7 +10,8 @@ import { loadState, saveState, setPhase, addHistory, nextRunId, addFeedback, ass
 import { writeScope, orchestratorPaths, matcher } from './scope.js';
 import { buildPrompt } from './prompt.js';
 import { validateOutputs, loadPlan } from './validate.js';
-import { designApprovalStatus, listApprovals } from './gate.js';
+import { designApprovalStatus, listApprovals, gateNeeds } from './gate.js';
+import { pushForGate } from './approvalsync.js';
 import { loadRolesFromDisk } from './roles.js';
 import { buildTrace, traceMarkdown } from './trace.js';
 import { adapterName, getAdapter, preflightAdapters } from './adapters/index.js';
@@ -257,6 +258,8 @@ export function runReq(ws, req, { once = false, maxSteps = 500 } = {}) {
   if (gate?.gate === 'pr' && gate.via === 'git_host' && ws.runtime.pull_request && !st.pr_url) {
     openDraftPr(ws, st);
   }
+  // the other approvers of a design gate with several people vote from their own machines: they need the branch
+  if (gate?.gate === 'design' && gateNeeds(loadRolesFromDisk(ws), 'design').length) pushForGate(ws, st.branch);
   const knowledgePrOpen = st.history?.some((h) => h.result === 'knowledge_pr');
   if (st.status === 'done' && ws.runtime.pull_request && !knowledgePrOpen) openKnowledgePr(ws, st);
   return loadState(ws, req);
