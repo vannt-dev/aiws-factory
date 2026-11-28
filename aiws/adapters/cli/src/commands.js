@@ -31,7 +31,7 @@ import {
 import { enterPhase, runReq, runDiscover, changesSince, budgetStatus } from './engine.js';
 import YAML from 'yaml';
 import { detectStacks, reportText } from './stacks.js';
-import { loadRolesFromDisk, rolesOf, hasFinalSay } from './roles.js';
+import { loadRolesFromDisk, loadRolesAtRev, rolesOf, hasFinalSay, can } from './roles.js';
 import { gateNeeds, gateProgress, waitingFor, missingRoles, gateWaiting } from './gate.js';
 import { remoteFor, pullBranch, pushVote } from './approvalsync.js';
 import { requireHuman, requirePermission, requireMember, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
@@ -1569,7 +1569,7 @@ export function checkCommitTrailers({ req, range }) {
 }
 
 /** `aiws check approvals --req R`: approval files must be added by signed commits (when policy requires). */
-export function checkApprovals({ req }) {
+export function checkApprovals({ req, base }) {
   const ws = Workspace.open();
   assertReqId(req);
   const requireSigned = ws.policies.approvals?.require_signed ?? false;
@@ -1580,16 +1580,98 @@ export function checkApprovals({ req }) {
     if (requireSigned && !['G', 'U'].includes(sig)) bad.push(`${sha.slice(0, 7)} by ${who.join(' ')} is not signed (status ${sig})`);
   }
   const st = loadState(ws, req);
+  // roles come from the base branch: a branch under review cannot grant itself a role
+  const baseRev = checkBaseRev(ws, st, base);
+  const cfg = baseRev ? loadRolesAtRev(ws.root, baseRev) : null;
   const def = ws.workflow.phases.find((p) => p.gate === 'design');
   const past = !['analysis', 'design', def?.id].includes(st.phase);
   if (past && def) {
-    const ap = designApprovalStatus(ws, req, def.artifacts);
-    if (!ap.valid) bad.push(`design approval invalid: ${ap.reason}`);
+    const ap = designApprovalStatus(ws, req, def.artifacts, cfg ? { st, cfg } : {});
+    if (!ap.valid && !(cfg && /is not complete/.test(ap.reason))) bad.push(`design approval invalid: ${ap.reason}`);
   }
+  if (cfg) bad.push(...checkVoteRoles(ws, st, cfg, baseRev));
   if (bad.length) {
     bad.forEach((b) => log(b));
     process.exitCode = 1;
-  } else log(`approvals ok (${listApprovals(ws, req, 'design').length} design record(s))`);
+  } else {
+    log(`approvals ok (${listApprovals(ws, req, 'design').length} design record(s))${cfg ? `; roles checked against ${baseRev}` : ''}`);
+  }
+}
+
+/** The base the roles are read from: --base, else <remote>/<base branch> when known, else the local base branch. */
+function checkBaseRev(ws, st, base) {
+  if (base && base !== true) return G.revParse(ws.root, base) ? base : null;
+  const branch = st.base_branch ?? ws.baseBranch();
+  const remote = `${ws.runtime.pull_request?.remote ?? 'origin'}/${branch}`;
+  if (G.revParse(ws.root, remote)) return remote;
+  return G.revParse(ws.root, branch) ? branch : null;
+}
+
+/**
+ * Each approval record added since the base: it was committed by the email it records, and that person held the
+ * role it counts for (or the final say, or the permission to reject) for the requirement's team, per the roles of
+ * the base. Each gate whose votes were added: its round has every role it needs on the base.
+ */
+function checkVoteRoles(ws, st, cfg, baseRev) {
+  const bad = [];
+  const req = st.req_id;
+  const team = st.team ?? null;
+  const where = `${team ? ` for team '${team}'` : ''} on ${baseRev}`;
+  const from = G.git(ws.root, ['merge-base', baseRev, 'HEAD'], { allowFail: true }).stdout.trim();
+  const range = from ? `${from}..HEAD` : 'HEAD';
+  const out = G.git(ws.root, ['log', '--diff-filter=A', '--format=%x00%ae', '--name-only', range, '--', ws.workRel(req, 'approvals')], {
+    allowFail: true,
+  }).stdout;
+  const added = new Map(); // repo path -> author email of the commit that added it
+  for (const chunk of out.split('\0').filter((c) => c.trim())) {
+    const [author, ...files] = chunk.split('\n').map((l) => l.trim());
+    for (const f of files.filter(Boolean)) if (!added.has(f)) added.set(f, author.toLowerCase());
+  }
+  const rounds = new Set(); // "gate:round" with a vote added here
+  for (const [file, author] of added) {
+    const rec = YAML.parse(readTextIfExists(ws.abs(file)) ?? 'null');
+    if (!rec) continue; // removed again later on the branch
+    const name = path.basename(file);
+    const email = String(rec.email ?? '').toLowerCase();
+    if (!email || (rec.round === undefined && !rec.role)) {
+      warn(`${name}: an approval record without email and role (written before roles.yaml), not checked`);
+      continue;
+    }
+    if (email !== author) bad.push(`${name}: committed by ${author} but records ${email}`);
+    const vote = rec.decision === 'approved' || rec.decision === 'merged';
+    if (!vote) {
+      if (!can(cfg, email, team, `reject.${rec.gate}`)) bad.push(`${name}: ${email} may not run 'reject.${rec.gate}'${where}`);
+      continue;
+    }
+    if (rec.final_say) {
+      if (!hasFinalSay(cfg, email, team)) bad.push(`${name}: ${email} has no role with the final say${where}`);
+    } else if (rec.role && !rolesOf(cfg, email, team).has(rec.role)) {
+      bad.push(`${name}: ${email} does not hold '${rec.role}'${where}`);
+    }
+    if (rec.round !== undefined) rounds.add(`${rec.gate}:${rec.round}`);
+  }
+  // the round that settled a gate the requirement has left (the current round, not waiting at the gate): every
+  // role the base needs has a vote, or one vote has the final say. Earlier rounds ended in a rejection.
+  for (const key of rounds) {
+    const [gate, round] = key.split(':');
+    const needs = gateNeeds(cfg, gate);
+    if (!needs.length || Number(round) !== (st.gate_round?.[gate] ?? 0) || isWaitingAt(ws, st, gate)) continue;
+    const votes = listApprovals(ws, req, gate).filter(
+      (a) => String(a.round) === round && (a.decision === 'approved' || a.decision === 'merged')
+    );
+    if (votes.some((v) => v.final_say)) continue;
+    const covered = new Set(votes.map((v) => v.role));
+    const missing = needs.filter((r) => !covered.has(r));
+    if (missing.length) {
+      bad.push(`${gate} gate: round ${round} is missing ${missing.join(', ')} (needed${where})`);
+    }
+  }
+  return bad;
+}
+
+/** True when the requirement is waiting at `gate` now (its votes may still be partial). */
+function isWaitingAt(ws, st, gate) {
+  return st.status === 'waiting_human' && ws.workflow.phases.find((p) => p.id === st.phase)?.gate === gate;
 }
 
 /** `aiws check roles`: validates aiws/config/roles.yaml and the team files. */

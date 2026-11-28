@@ -109,7 +109,7 @@ Checks (for CI and debugging)
   aiws trace REQ-001                   AC -> TC -> task -> commit -> test matrix (exit 1 on gaps)
   aiws check diff-scope --req R [--phase P] [--task T] [--base REV]
   aiws check commit-trailer --req R [--range A..B]
-  aiws check approvals --req R
+  aiws check approvals --req R [--base REV]   roles are read from REV (default: <remote>/<base branch>)
   aiws check roles                     validate aiws/config/roles.yaml and aiws/config/teams/*.yaml
   aiws check api-contract --req R      lint api-contract.yaml and compare it with the backend's OpenAPI document,
                                        and with its code when commands.api_contract_be is set (as the review does)

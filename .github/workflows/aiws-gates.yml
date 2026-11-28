@@ -44,6 +44,8 @@ jobs:
           echo "REQ=$req" >> "$GITHUB_ENV"
       - name: Commit trailers
         run: node aiws/adapters/cli/bin/aiws.js check commit-trailer --req "$REQ"
+      - name: Roles
+        run: node aiws/adapters/cli/bin/aiws.js check roles
       - name: Approvals
         run: node aiws/adapters/cli/bin/aiws.js check approvals --req "$REQ"
       - name: Traceability
