@@ -1,6 +1,6 @@
 # Phân quyền theo vị trí và team (`aiws/config/roles.yaml`)
 
-Ngày: 28/11/2026. Trạng thái: chờ người dùng duyệt bản viết.
+Ngày: 28/11/2026. Trạng thái: người dùng đã duyệt (28/11).
 
 ## 1. Mục đích
 
@@ -48,8 +48,9 @@ Phản mục tiêu (làm xong mà dính một trong những điều này là h�
 roles:
   developer: { can: [new, run, resume, stop] }
   tester:    { can: [approve.pr] }
+  testlead:  { inherits: [tester], can: [approve.design, reject] }
   brse:      { can: [new.from-issue, new.from-doc, answer] }
-  techlead:  { inherits: [developer, tester], can: [approve.design, reject, redesign, revise], final_say: true }
+  techlead:  { inherits: [developer, testlead], can: [approve.design, reject, redesign, revise], final_say: true }
   owner:     { inherits: [techlead, brse], can: [abandon, unlock, assign] }
   pm:        { inherits: [owner], final_say: true }
 
@@ -61,18 +62,24 @@ teams:              # vị trí trong team: chỉ áp dụng cho REQ của team 
   thanh-toan:
     techlead:  [binh@cty.vn]
     developer: [dung@cty.vn, em@cty.vn]
-    tester:    [ha@cty.vn]
+    testlead:  [ha@cty.vn]
+    tester:    [lan@cty.vn]
   tai-khoan:
     techlead:  [chi@cty.vn]
     developer: [giang@cty.vn]
     tester:    [ha@cty.vn]
 
 gates:
-  design: { needs: [techlead] }
+  design: { needs: [techlead, testlead] }   # test spec được duyệt cùng design
   pr:     { needs: [techlead, tester] }
 ```
 
+Tên vị trí trong mẫu (Claude chọn, viết liền chữ thường cho thống nhất): `pm`, `owner`, `techlead`, `testlead`,
+`tester`, `developer`, `brse`.
+
 Quy tắc
+- **Tên vị trí do người dùng tự đặt**: mẫu trên chỉ là ví dụ. Thêm `testlead: { inherits: [tester], ... }` hay
+  `qa`, `ba`... không cần đổi code; code không gán nghĩa riêng cho tên nào.
 - **Không có file = tắt hẳn**, AIWS chạy như hôm nay. Có file = bật cho mọi lệnh trong danh sách `can` dưới đây.
 - **Danh sách quyền (`can`)** dùng tên lệnh hiện có: `new`, `new.from-issue`, `new.from-doc`, `run`, `resume`,
   `stop`, `answer`, `approve.design`, `approve.pr`, `reject` (cả hai cổng; `reject.design`/`reject.pr` để giới
