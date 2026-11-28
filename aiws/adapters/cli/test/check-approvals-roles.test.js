@@ -201,3 +201,24 @@ test('review I6: a team changed by aiws assign of an owner passes', () => {
   const r = check(root);
   assert.equal(r.status, 0, r.out);
 });
+
+test('without --base, CI takes the target of the pull request from its environment, not state.yaml', () => {
+  const root = atDesignGate();
+  // the branch points its own state at itself and makes the developer a techlead there
+  editState(root, 'dung@cty.vn', (t) => t.replace(/^base_branch: main$/m, 'base_branch: aiws/REQ-001'));
+  writeFile(root, 'aiws/config/teams/team-1.yaml', 'techlead: [binh@cty.vn, dung@cty.vn]\ntestlead: [ha@cty.vn, dung@cty.vn]\n');
+  git(root, ['commit', '-qam', 'make me lead']);
+  ok(root, ['approve', 'REQ-001', 'design', '--yes', '--as', 'techlead'], as('dung@cty.vn'));
+  for (const env of [{ GITHUB_BASE_REF: 'main' }, { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main' }]) {
+    const r = aiws(root, ['check', 'approvals', '--req', 'REQ-001'], { env: { ...as('dung@cty.vn').env, ...env } });
+    assert.equal(r.status, 1, `${JSON.stringify(env)}: ${r.out}`);
+    assert.match(r.out, /dung@cty\.vn does not hold 'techlead' for team 'team-1' on main/);
+  }
+});
+
+test('a CI target that does not resolve fails the check', () => {
+  const root = atDesignGate();
+  const r = aiws(root, ['check', 'approvals', '--req', 'REQ-001'], { env: { ...as('dung@cty.vn').env, GITHUB_BASE_REF: 'nope' } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /the target of the pull request 'nope' does not resolve/);
+});

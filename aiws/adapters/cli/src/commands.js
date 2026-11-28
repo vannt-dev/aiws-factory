@@ -1772,7 +1772,13 @@ export function checkApprovals({ req, base }) {
   if (base && base !== true) {
     if (G.revParse(ws.root, base)) baseRev = base;
     else bad.push(`the base '${base}' does not resolve: fetch it (actions/checkout with fetch-depth: 0) or pass another --base`);
-  } else baseRev = checkBaseRev(ws, st);
+  } else {
+    baseRev = checkBaseRev(ws, st);
+    const target = process.env.GITHUB_BASE_REF || process.env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME;
+    if (target && !baseRev) {
+      bad.push(`the target of the pull request '${target}' does not resolve: fetch it (actions/checkout with fetch-depth: 0)`);
+    }
+  }
   const cfg = baseRev ? loadRolesAtRev(ws.root, baseRev) : null;
   const def = ws.workflow.phases.find((p) => p.gate === 'design');
   if (def && gatePassed(ws, st, 'design')) {
@@ -1797,7 +1803,10 @@ export function checkApprovals({ req, base }) {
 
 /** The base the roles are read from without --base: <remote>/<base branch> when known, else the local base branch. */
 function checkBaseRev(ws, st) {
-  const branch = st.base_branch ?? ws.baseBranch();
+  // on CI the target of the pull request comes from the host, never from the state.yaml the branch carries
+  // (a workflow written before --base existed still checks against the real base)
+  const target = process.env.GITHUB_BASE_REF || process.env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME;
+  const branch = target || st.base_branch || ws.baseBranch();
   const remote = `${ws.runtime.pull_request?.remote ?? 'origin'}/${branch}`;
   if (G.revParse(ws.root, remote)) return remote;
   return G.revParse(ws.root, branch) ? branch : null;
