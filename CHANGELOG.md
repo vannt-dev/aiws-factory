@@ -31,9 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `state.yaml`; it fails when that branch cannot be read. It checks that each vote's commit author is the
   person in the vote, that the person held the role or the final say for the requirement's team, that votes
   are only added (never edited or removed), that a team change was made by someone allowed to assign, and that
-  a gate the requirement passed has every vote it needs. The `aiws-gates.yml` workflow runs `aiws check roles`
-  and passes `--base origin/$BASE_REF`. Workspaces made before this release get `roles.example.yaml`,
-  `teams/team-1.example.yaml` and the new workflow with `aiws upgrade`.
+  a gate the requirement passed has every vote it needs. `.github/workflows/aiws-gates.yml` of this repository
+  now runs `aiws check roles` and passes `--base origin/$BASE_REF`: a project that copied it earlier copies it
+  again. Workspaces made before this release get `roles.example.yaml` and `teams/team-1.example.yaml` with
+  `aiws upgrade`.
 
 ## [0.17.0] - 2026-11-24
 
