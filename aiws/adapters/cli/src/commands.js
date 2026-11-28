@@ -430,6 +430,7 @@ function installWorktreeCli(wt) {
 export async function run(req, opts) {
   assertReqId(req);
   const ws = Workspace.open();
+  pullBeforeRun(ws, req);
   requirePermission(ws, 'run', { team: teamOf(ws, req) });
   ws.warnKitVersion();
   const waiting = opts.wait !== undefined && opts.wait !== false;
@@ -696,7 +697,7 @@ function assertAt(st, def) {
  * gate once a first vote created it). Returns the remote to push the vote to, or null.
  */
 function syncBeforeVote(req, gate) {
-  if (gate !== 'design' && gate !== 'pr') return null;
+  if (gate !== 'design' && gate !== 'pr' && gate !== 'question') return null;
   const ws = Workspace.open();
   let cfg;
   try {
@@ -704,16 +705,41 @@ function syncBeforeVote(req, gate) {
   } catch {
     return null; // the permission check reports a broken roles.yaml
   }
-  if (!gateNeeds(cfg, gate).length) return null;
+  if (!cfg) return null; // roles off: decisions stay local commits, as before
   const remote = remoteFor(ws);
   if (!remote) return null;
   const local = YAML.parse(readTextIfExists(path.join(ws.workDir(req), 'state.yaml')) ?? 'null');
   const reqBranch = local?.branch && !local.branch.endsWith('-knowledge') ? local.branch : `aiws/${req}`;
-  if (gate === 'design') pullBranch(ws, reqBranch, remote);
+  if (gate !== 'pr') pullBranch(ws, reqBranch, remote);
   else if (!pullBranch(ws, knowledgeBranch(local ?? { req_id: req, branch: reqBranch }), remote) && !local) {
     pullBranch(ws, reqBranch, remote);
   }
   return remote;
+}
+
+/**
+ * With roles on and a remote, a decision taken on another machine reaches this one through the remote: before a
+ * run, the requirement's branch comes down (fast-forward; switched to when this checkout is elsewhere).
+ */
+function pullBeforeRun(ws, req) {
+  let cfg;
+  try {
+    cfg = loadRolesFromDisk(ws);
+  } catch {
+    return; // the permission check reports a broken roles.yaml
+  }
+  const remote = cfg ? remoteFor(ws) : null;
+  if (!remote) return;
+  const local = YAML.parse(readTextIfExists(path.join(ws.workDir(req), 'state.yaml')) ?? 'null');
+  const branch = local?.branch ?? `aiws/${req}`;
+  const before = G.revParse(ws.root, 'HEAD');
+  if (pullBranch(ws, branch, remote) && G.revParse(ws.root, 'HEAD') !== before) log(`  pulled ${remote}/${branch}`);
+}
+
+/** Pushes the decision just committed on the current branch to `remote` (rebased once if the remote moved). */
+function pushDecision(remote, opts) {
+  const ws = Workspace.open();
+  pushVote(ws, G.currentBranch(ws.root), remote, { sign: opts.sign });
 }
 
 export async function approve(req, gate, opts = {}) {
@@ -1094,7 +1120,14 @@ function rejectHere(req, gate, opts) {
 export async function answer(req, opts = {}) {
   if (!opts.message) throw new AiwsError('answer needs text: -m "..."');
   await requireHuman('answer', req, opts);
+  // with roles on and a remote the question came through it, and the answer goes back the same way
+  const remote = syncBeforeVote(req, 'question');
   guard(req, 'answer');
+  answerHere(req, opts);
+  if (remote) pushDecision(remote, opts);
+}
+
+function answerHere(req, opts) {
   const { ws, st } = openForHuman(req);
   const by = currentUser(ws.root);
   const def = ws.phaseDef(st.phase);
@@ -1121,7 +1154,13 @@ export async function answer(req, opts = {}) {
 export async function redesign(req, opts = {}) {
   if (!opts.message) throw new AiwsError('redesign needs the reason: -m "..."');
   await requireHuman('redesign', req, opts);
+  const remote = syncBeforeVote(req, 'question');
   guard(req, 'redesign');
+  redesignHere(req, opts);
+  if (remote) pushDecision(remote, opts);
+}
+
+function redesignHere(req, opts) {
   const { ws, st } = openForHuman(req);
   const def = ws.phaseDef(st.phase);
   if (!(def.type === 'human_gate' && def.gate === 'question'))
