@@ -45,6 +45,19 @@ On Windows without `npm link`, type `node aiws\adapters\cli\bin\aiws.js` whereve
 - At the pull request gate, merge the submodule's pull request first, with a merge commit (not squash), then the workspace's. `aiws approve REQ-001 pr` fetches both and checks both, so you do not update your local branches by hand. The submodule is then left detached on the merged commit, as `git submodule update` leaves it.
 - Not supported: `--worktree`, a submodule that has submodules of its own, and a submodule added after `aiws new`.
 
+### When you join a project that has roles
+
+A project may declare who does what in `aiws/config/roles.yaml`, with one file per team in `aiws/config/teams/` ([operations guide, section 3a](https://github.com/vannt-dev/aiws-factory/blob/main/aiws/README.md#3a-roles-and-teams)). If it does, do this once on your machine, with the email the project listed for you:
+
+```bash
+aiws join --email you@company.com   # sets the git email of this repository and prints your roles
+aiws whoami                         # your roles per team, what you may run, what waits on you
+```
+
+Until you join, every command that changes something refuses with "You have no rights in this project yet: run aiws join ... first"; `aiws status`, `aiws board` and the other read-only commands only warn. If `aiws join` prints no role, ask the person who keeps `roles.yaml` (usually the PM) or your team's file (usually its techlead) to add your email. `aiws board --mine` lists the requirements that wait on you.
+
+A requirement belongs to a team when it is created with `aiws new REQ-001 --team team-1`; your team roles count only for that team's requirements.
+
 ## 2. Write the requirement
 
 A requirement is a short Markdown file that a person writes and commits: `requirements/REQ-001-short-name.md`. The AI may read this folder but can never write to it.
@@ -144,6 +157,15 @@ You may also correct the documents by hand before you approve. The approval reco
 
 Sometimes the design asks you to choose. In REQ-005 the design listed three ways to handle a double click while a filter is on, and was written for the first; approving it as it stood accepted that default, and a reject with a note would have selected another.
 
+**When the gate waits for another person.** If `roles.yaml` says the design gate needs, for example, a techlead and a testlead, your approval is one vote and the gate waits:
+
+```
+$ aiws approve REQ-001 design
+waiting for: testlead (ha@company.com)
+```
+
+Tell the person named; nothing else needs to run. They approve from their own machine: with a git remote, `aiws approve` fetches the requirement branch, switches to it (commit or set aside their own changes first) and pushes their vote, and when the last needed role has voted the gate opens and `aiws run REQ-001` goes on. Your vote counts for the first missing role you can stand for; `--as testlead` picks another. Voting twice is refused. If anyone rejects, the votes so far no longer count, and everyone approves the redone design again; editing the design files after a vote also voids it. A person with final say (the PM, or the team's techlead) can settle the gate alone with `aiws approve REQ-001 design --final -m "why"`; without `--final` their approval is an ordinary vote.
+
 **If the cost is already high**, raise the budget now, before you approve. From 80% of the budget, `aiws run` says so when it stops at a gate. `aiws resume REQ-001 --budget 55` works at this gate; after the approval the requirement is running again, and the budget can only be raised once it has blocked the requirement.
 
 ## 5. While the AI implements
@@ -177,7 +199,7 @@ The run stops with `phase=pr_approval status=waiting_human`. From here the steps
 
    The planner adds a fix task, the developer does it, and a follow-up review runs. Push again and the pull request updates. On the demo, such a cycle for a four-line change took 7 minutes of AI time and cost 3.39 USD.
 4. **Merge the pull request.** Any merge method works; a merge commit keeps one commit per task, which is best for traceability.
-5. **Confirm the merge.** Update your local base branch first, then run `aiws approve REQ-001 pr`. The command checks that the branch really is merged, records the approval and switches to a new branch, `aiws/REQ-001-knowledge`.
+5. **Confirm the merge.** Update your local base branch first, then run `aiws approve REQ-001 pr`. The command checks that the branch really is merged, records the approval and switches to a new branch, `aiws/REQ-001-knowledge`. When the gate needs several people, each of them runs `aiws approve REQ-001 pr` after the merge, and the knowledge update starts when the last one has voted, as at the design gate (section 4). Two people reviewing the code before the merge is a rule of your git host (required reviewers), not of aiws.
 6. **Finish.** `aiws run REQ-001` updates `aiws/knowledge/` for what the requirement changed. Push `aiws/REQ-001-knowledge` and merge it through a small pull request of its own. The requirement is now `done`.
 
 The budget cannot be raised ahead of time at this gate, because the requirement branch must stay exactly what the pull request merges.
@@ -194,6 +216,7 @@ To run the requirement in a [lane](https://github.com/vannt-dev/lane) slot and r
 | --- | --- | --- |
 | `design_approval` / `waiting_human` | The design is ready | Section 4 |
 | `pr_approval` / `waiting_human` | The code is ready for a pull request | Section 6 |
+| A gate with `waiting for: <role> (<email>)` | The gate needs more people and only part of them approved | The people named approve; section 4 |
 | `analysis` / `waiting_human`, blocking questions | The analyst cannot go on without an answer | `aiws answer REQ-001 -m "..."`, then `aiws run` |
 | `design_change_requested` | The developer asked a question in `questions.md` | `aiws answer` or `aiws redesign`, then `aiws run` |
 | `blocked`, "failed 3 attempts" | A step failed on every attempt it is allowed: three, or two for the review and the knowledge update | Read the reason and the last file in `evidence/runs/`. Fix the cause or revert by hand, then `aiws resume REQ-001` and `aiws run` |
@@ -208,6 +231,8 @@ Some errors appear before a run starts:
 | "Source lock is held by REQ-002" | Only one requirement may write source code at a time. Finish and merge the other one. If the lock is stale, `aiws unlock` |
 | "The guard hook cannot start" | Run `aiws sync claude`; in a worktree, run `npm ci --omit=dev` in its `aiws/adapters/cli` |
 | An approval command refuses to run | It was started inside an AI session. Run it in your own terminal |
+| "You have no rights in this project yet: run aiws join ... first" | `aiws join --email you@company.com` (section 1) |
+| "'you@company.com' may not run 'approve.design' ..." | Your roles do not allow it; the message names the roles that may and who holds them. `aiws whoami` lists what you may run |
 
 `aiws resume`, like every approval command, asks you to retype the requirement id. Pass `--yes` to skip the question in a script.
 

@@ -11,6 +11,8 @@ import { writeScope, orchestratorPaths, matcher } from './scope.js';
 import { buildPrompt } from './prompt.js';
 import { validateOutputs, loadPlan } from './validate.js';
 import { designApprovalStatus, listApprovals } from './gate.js';
+import { pushForGate } from './approvalsync.js';
+import { loadRolesFromDisk } from './roles.js';
 import { buildTrace, traceMarkdown } from './trace.js';
 import { adapterName, getAdapter, preflightAdapters } from './adapters/index.js';
 import { detectStacks, reportText } from './stacks.js';
@@ -49,6 +51,11 @@ export function enterPhase(ws, st, id) {
     return;
   }
   const def = ws.phaseDef(id);
+  // a new round of a gate starts each time the requirement arrives at it (not when a run finds it still there):
+  // the votes of a gate that needs several people count within one round only
+  if (def.type === 'human_gate' && def.gate && st.phase !== id) {
+    st.gate_round = { ...(st.gate_round ?? {}), [def.gate]: (st.gate_round?.[def.gate] ?? 0) + 1 };
+  }
   if (def.type === 'human_gate') setPhase(st, id, 'waiting_human', gateMessage(def, st.req_id));
   else setPhase(st, id, 'running');
 }
@@ -251,6 +258,9 @@ export function runReq(ws, req, { once = false, maxSteps = 500 } = {}) {
   if (gate?.gate === 'pr' && gate.via === 'git_host' && ws.runtime.pull_request && !st.pr_url) {
     openDraftPr(ws, st);
   }
+  // with roles on, whoever takes the decision (an approval, an answer, a resume) works from another machine:
+  // every stop that waits for a person goes to the remote
+  if ((st.status === 'waiting_human' || st.status === 'blocked') && loadRolesFromDisk(ws)) pushForGate(ws, st.branch);
   const knowledgePrOpen = st.history?.some((h) => h.result === 'knowledge_pr');
   if (st.status === 'done' && ws.runtime.pull_request && !knowledgePrOpen) openKnowledgePr(ws, st);
   return loadState(ws, req);
@@ -284,7 +294,7 @@ function runSteps(ws, req, { once, maxSteps }) {
 
     if (AFTER_APPROVAL.has(st.phase)) {
       const gateDef = ws.workflow.phases.find((p) => p.gate === 'design');
-      const ap = designApprovalStatus(ws, req, gateDef?.artifacts);
+      const ap = designApprovalStatus(ws, req, gateDef?.artifacts, { st, cfg: loadRolesFromDisk(ws) });
       if (!ap.valid) {
         addHistory(st, { phase: st.phase, result: 'approval_invalidated', reason: ap.reason });
         enterPhase(ws, st, gateDef.id);

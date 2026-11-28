@@ -96,7 +96,7 @@ All AI output must follow **common international standards** and must **not brea
 ## 3. Lifecycle of a requirement
 
 ```bash
-aiws new REQ-001                 # creates aiws/work/REQ-001 and branch aiws/REQ-001
+aiws new REQ-001                 # creates aiws/work/REQ-001 and branch aiws/REQ-001 (--team T with roles, section 3a)
 aiws run REQ-001                 # analysis → design → test spec → design review, stops at the design gate
 #   read 02-design-review.md, 01-analysis.md, 02-design.md, 03-test-spec.md, api-contract.yaml
 aiws approve REQ-001 design      # or: aiws reject REQ-001 design -m "change X because Y"
@@ -117,6 +117,7 @@ When the orchestrator stops, `aiws status REQ-001` tells you why and what to run
 | --- | --- | --- |
 | Analysis has `[blocking]` questions | `analysis / waiting_human` | `aiws answer REQ-001 -m "..."`, then `aiws run` |
 | Design is ready | `design_approval / waiting_human` | `aiws approve … design` or `aiws reject … design -m` |
+| A gate that needs several people has part of its votes (section 3a) | same gate, `waiting for: testlead (ha@…)` | the people named approve too; nothing to run for the others |
 | Developer wrote `questions.md` | `design_change_requested` | `aiws answer … -m` (keep the design) or `aiws redesign … -m` (back to design, needs a new approval) |
 | A task failed 3 times | `implementation / blocked` | fix or revert by hand, `aiws resume REQ-001`, then `aiws run` |
 | The requirement will not be finished (stuck, or no longer wanted) | any but `done` | `aiws abandon REQ-001 -m REASON`: recorded with the reason and committed, the source lock released; the branch and `aiws/work/REQ-001` are kept, and no command runs it again |
@@ -127,7 +128,7 @@ When the orchestrator stops, `aiws status REQ-001` tells you why and what to run
 | The AI usage limit is reached | same phase, still `running` | nothing to approve: `aiws run REQ-001` again once the limit resets, or `aiws run REQ-001 --wait` to have it retried every 15 minutes |
 | `aiws discover` has not run yet (`aiws new` says so) | `analysis / blocked` | `aiws discover`, then `aiws run REQ-001`: the block lifts by itself once the knowledge exists, no `aiws resume` |
 
-Human-only commands (`gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon`, `unlock`) **refuse to run inside an AI session** and ask you to retype the requirement id (in `aiws gate`, picking an option is the confirmation). Pass `--yes` in CI scripts. `aiws detect --write` (and `aiws new --from-issue` / `--from-doc`) also refuse inside an AI session: they write configuration or requirements, which people own. Run them one at a time in a terminal: called from a script, the confirmation prompt is easy to miss.
+Human-only commands (`gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon`, `unlock`, `assign`) **refuse to run inside an AI session** and ask you to retype the requirement id (in `aiws gate`, picking an option is the confirmation). Pass `--yes` in CI scripts. `aiws detect --write` (and `aiws new --from-issue` / `--from-doc`) also refuse inside an AI session: they write configuration or requirements, which people own. Run them one at a time in a terminal: called from a script, the confirmation prompt is easy to miss.
 
 **Deciding from a menu.** When `aiws run` stops at a gate in your terminal, it shows what waits and a menu: approve, reject (you type what must change), answer a question, open the report, or decide later. Pick with the arrow keys or the number and Enter; choosing is the confirmation, so you do not retype the requirement id. `aiws gate REQ-001` opens the same menu later, and `aiws run --no-menu` skips it. At the design gate the menu shows the cost so far, the open design-review findings and the "Decisions to approve" of the design; at the PR gate the tasks done, the open review findings and the pull request, and once a pull request is recorded it also offers to request changes with its review comments (`--from-pr`, below). The menu needs a terminal and refuses inside an AI session, like the commands.
 
@@ -156,6 +157,101 @@ A worktree is also the simplest way to let an assistant coordinate a requirement
 
 **The guard hook must work before any agent starts.** A hook that crashes does not block anything, so `aiws run` and `aiws discover` first check it and refuse to start otherwise: `.claude/settings.json` must exist (`aiws sync claude`), and the hook command must be runnable. In a workspace that carries its own CLI (`aiws/adapters/cli`, as in this repository), the hook runs from that folder and needs its `node_modules`; every worktree has its own copy, which `aiws new --worktree` installs. In a project created with `aiws init`, the hook is `aiws guard` and `aiws` must be on PATH. Set `claude.guard_command` in `runtime.yaml` to use another command.
 
+## 3a. Roles and teams
+
+By default AIWS tells people from AI only: any person may run any human-only command. A project with several people (PM, owner, techlead, tester, BrSE...) can declare who holds which role, what each role may do and who must approve each gate. It is optional: without `aiws/config/roles.yaml` everything works as before.
+
+```
+aiws/config/roles.yaml          roles, project-wide members, gates (owned by the PM)
+aiws/config/teams/team-1.yaml   one file per team: who holds which role in that team (owned by its techlead)
+```
+
+The kit ships `roles.example.yaml` and `teams/team-1.example.yaml`; rename them to turn the feature on. A shortened sample:
+
+```yaml
+# aiws/config/roles.yaml
+roles:
+  developer: { can: [new, run, resume, stop] }
+  tester:    { can: [approve.pr] }
+  testlead:  { inherits: [tester], can: [approve.design, reject] }
+  brse:      { can: [new.from-issue, new.from-doc, answer] }
+  techlead:  { inherits: [developer, testlead], can: [approve.design, reject, redesign, revise], final_say: true }
+  owner:     { inherits: [techlead, brse], can: [abandon, unlock, assign] }
+  pm:        { inherits: [owner], final_say: true }
+members:                         # roles for every requirement
+  pm:   [an@company.com]
+  brse: [khoa@company.com]
+gates:
+  design: { needs: [techlead, testlead] }
+  pr:     { needs: [techlead, tester] }
+```
+
+```yaml
+# aiws/config/teams/team-1.yaml: roles for the requirements of team-1 only
+techlead:  [binh@company.com]
+testlead:  [ha@company.com]
+tester:    [lan@company.com, ha@company.com]
+developer: [dung@company.com, em@company.com]
+```
+
+- **Roles** have names you choose; the code gives no name a meaning of its own. `can` lists actions: `new`, `new.from-issue`, `new.from-doc`, `run`, `resume`, `stop`, `answer`, `approve.design`, `approve.pr`, `reject` (both gates; `reject.design` or `reject.pr` for one), `redesign`, `revise`, `abandon`, `unlock`, `assign`. `inherits` gives a role every action of another, transitively, and lets it stand for that role at a gate. `final_say: true` lets a holder settle a gate alone (below); a role that inherits it has it too, so `owner` here has final say through `techlead`.
+- **People** are git emails, several per role; one person may hold several roles and be in several teams. `members` applies to every requirement, a team only to the requirements of that team. A team is declared in `roles.yaml` under `teams:` or in its own file, not both. Team names use letters, digits, `-` and `_`. A team file only assigns people to roles that `roles.yaml` declares, so it cannot create a permission.
+- **Gates**: `gates.<design|pr>.needs` lists the roles that must each approve, one distinct person per role. Without it, one approval by someone with `approve.<gate>` is enough, as before.
+- **Read-only commands** (`status`, `board`, `report`, `trace`, `stats`, `check`...) need no role.
+
+**Identity.** A person is the email of `git var GIT_AUTHOR_IDENT` (your git email), compared case-insensitively. `AIWS_USER` is only the name shown in records; it grants nothing.
+
+```bash
+aiws join --email you@company.com   # once per machine: sets the git email of this repository, records that you
+                                    # joined and prints your roles
+aiws whoami                         # your email, your roles per team, what you may run, what waits on you
+aiws board --mine                   # only the requirements waiting on you
+aiws new REQ-001 --team team-1      # the requirement belongs to team-1 (also with --from-issue, --from-doc)
+aiws assign REQ-001 --team team-2   # move it to another team (action assign)
+aiws check roles                    # validate roles.yaml and teams/*.yaml: unknown roles or actions, cycles
+```
+
+Before `aiws join`, every command that changes something refuses with `You have no rights in this project yet: run aiws join ... first`, and the read-only ones (`status`, `board`, `report`, `trace`, `stats`) warn. The setup commands that write files (`sync`, `discover`, `upgrade`, `detect --write`) are no action of a role but still need someone who joined and holds a role. A bot that runs `aiws` in CI is listed under its email like a person and joins on its runner. A command your roles do not allow names the roles that may run it and who holds them. Without `--team`, a requirement of a project that has teams belongs to no team and only the project-wide roles apply (`aiws new` warns).
+
+**A gate that needs several people.** With `design: { needs: [techlead, testlead] }`:
+
+```bash
+aiws approve REQ-001 design                     # binh (techlead): his vote counts for techlead
+#   waiting for: testlead (ha@company.com)
+aiws approve REQ-001 design                     # ha (testlead): the gate is complete, the run can go on
+# variants:
+aiws approve REQ-001 design --as testlead       # choose the role your vote counts for
+aiws approve REQ-001 design --final -m "hotfix, approved alone"   # a final_say role settles the gate alone
+```
+
+A vote counts for the first missing role the person can stand for, directly or by inheritance; `--as <role>` chooses. The gate stays where it is until every needed role has a distinct person in the current round; `aiws status`, `aiws gate` and `aiws board --mine` show what is still missing. The same person voting twice in a round is refused, and so is a person who can stand for no missing role. A rejection by anyone allowed takes effect at once and ends the round: the earlier votes no longer count, and the design is approved again by everyone after it is redone. At the design gate every vote must match the current design files, so editing them after a first vote voids that vote too. `--final -m "reason"` is accepted from a holder of a `final_say` role within its scope (a `pm` in `members` for every requirement, a team's `techlead` for that team's requirements); without `--final` that person's approval is an ordinary vote, and `--final` without `-m` is refused. At the PR gate each approver's `aiws approve REQ-001 pr` checks the merge; the first one creates `aiws/REQ-001-knowledge` and records its vote there, and the knowledge update starts only once the gate is complete.
+
+**Everything that waits for a person goes through the remote.** With `roles.yaml` on and a git remote, the person who runs a requirement and the people who decide work from their own machines:
+
+1. `aiws run` commits and pushes the requirement branch every time it stops for a person: a gate to approve, a question in `questions.md`, a blocked task.
+2. The person who may decide runs `aiws approve`, `aiws reject`, `aiws answer` or `aiws redesign` on their machine. The command fetches the requirement branch (at the PR gate, the knowledge branch once a first vote created it) and switches to it, refusing on a working tree with uncommitted changes. It records the decision, commits it and pushes it to the same branch, so an open pull request shows it.
+3. The person who runs the requirement runs `aiws run` again. It pulls the branch first (fast-forward), so the decision is there and the run goes on.
+
+A push refused because someone decided at the same moment is rebased and retried once; votes that complete a gate together are finished by that rebase (or by the next `aiws approve`). Without `roles.yaml` or without a remote, decisions are committed locally, as before.
+
+**CI.** `aiws check approvals` (already a step of `.github/workflows/aiws-gates.yml`) reads `roles.yaml` and the team files **from the base branch**, never from the pull request, and checks every approval record the pull request adds: the commit's author email equals the email in the record, that person holds the recorded role for the requirement's team (or final say), and each gate passed has every needed role. A pull request that edits `roles.yaml` to give its author a role does not pass. The base is `<remote>/<base branch>` (fetched by the workflow), or `aiws check approvals --req REQ-001 --base main` names it. `aiws check roles` runs in the same workflow, before the approvals check. When the base branch has no `roles.yaml` the role check is off, so the pull request that first adds it is not checked against it.
+
+Protect the files with CODEOWNERS, and require signed approvals:
+
+```
+# .github/CODEOWNERS
+aiws/config/roles.yaml          @pm
+aiws/config/teams/team-1.yaml   @techlead-of-team-1
+```
+
+```yaml
+# aiws/config/policies.yaml
+approvals:
+  require_signed: true
+```
+
+**Limits.** The check in the CLI is a reminder, not security: anyone can change their local git email, and a commit author email can be set just as easily. The real gate is CI with CODEOWNERS on the base branch, plus signed commits (`require_signed`). `require_signed` checks that each approval commit carries a signature, not whose key made it, so tying a vote to its person also needs the host's view of who pushed (verified commits, branch protection). aiws cannot stop a plain `git commit` or `git push`: use repository permissions and branch protection on the host. The `pr` gate of aiws runs after the pull request is merged, so two people reviewing the code before the merge is the host's required reviewers. `run`, `stop`, `new` and the other commands that leave no approval record are checked by the CLI only; CI cannot see them.
+
 ## 4. Enforcement: four layers, each one still blocks if the previous one is bypassed
 
 | Layer | Implementation |
@@ -174,6 +270,7 @@ Diff-scope is the real guarantee; the hook only blocks earlier. Diff-scope **can
 | `config/workflow.yaml` | Phases, order, gates, retries, routing on failure or critical findings. `language: vi|en` sets the language of every document the agents write; `git_language: vi|en` (the same by default) sets the language of task titles, which become commit subjects, so an English repository can get English commits while the documents stay in Vietnamese. `workflow.<name>.yaml` is a profile a requirement can run on (`aiws new --profile <name>`); `small` has one design step, with the test specification written by the architect. `runs: 2` on the `unit_test` step runs every suite twice: a suite that passes once and fails once fails the task as flaky, so a test that depends on timing or order does not pass by luck (each run has its own 30-minute limit). There is no "skip phase" command: change this file through review instead. |
 | `config/policies.yaml` | `protected_paths`, `maintainer_editable`, `read_deny`, `phase_write_scope`, `sides`, `commands`, `bash_allow_extra`, `bash_denylist`, `limits`, `approvals.require_signed`. `commands` holds `<side>_build`, `<side>_test` and the optional `<side>_lint` (the lint/format checks of the project's CI; `aiws detect` proposes one for npm `lint`/`format:check` scripts, ruff and cargo fmt), which runs after every task and which the developer may run. The optional `api_contract_be` compares the requirement's `api-contract.yaml` with the routes of the backend code in the review phase: `aiws detect` proposes `npx --yes openapi-drift@0 check --spec aiws/work/{req}/api-contract.yaml --source <dir> --framework <nestjs|express|fastify|spring> --fail-on code --format json` when it finds one of those frameworks (npx fetches [openapi-drift](https://www.npmjs.com/package/openapi-drift) when the check runs, so it needs Node 22.18 and the network; AIWS installs nothing). Each operation of the contract that no route serves becomes a critical finding; routes the contract does not list, and routes under a prefix the contract leaves out, are not. Without the command nothing changes. The optional `api_contract_run` goes one step further and calls the backend: with [openapi-postman-test-generator](https://www.npmjs.com/package/openapi-postman-test-generator) the review turns the contract into a Postman collection and runs it against the backend at `--base-url` (the example is in `policies.yaml`); a failed request, a wrong status or a body that does not match the schema fails the check, and its exit code is the verdict. The reports (`report.html`, `junit.xml`, `newman.json`) land in `aiws/work/<REQ>/evidence/api-run/` and are committed with the review. The backend must be running before `aiws run` reaches the review; `aiws check api-contract`, meant for CI, does not run this command. On Windows with `core.autocrlf=true`, a Prettier check fails on every file checked out with CRLF: set `git config core.autocrlf false` in the workspace (or add `* text=auto eol=lf` to the project's `.gitattributes`). |
 | `config/runtime.yaml` | Adapter per phase, `model_hint` → model mapping (`opus`/`sonnet`), timeout, `guard_command`, `wait` (retry pace of `--wait`), `notify` (command or webhook that tells you when a run stops: gate reached, blocked, 80% of the budget, paused by the usage limit), `pull_request` (at the PR gate, push the branch and run a command that opens a draft pull request, such as `gh pr create --draft`; off unless set, and a failure leaves the gate as it was; once the requirement is done, the knowledge update branch gets its pull request the same way; `gh` is the GitHub CLI that `aiws reject --from-pr` runs, default `gh`, and `feedback_command` replaces it for another host). |
+| `config/roles.yaml`, `config/teams/<team>.yaml` | Optional: roles and what each may run, the people who hold them for the whole project or one team, and the roles each gate needs (section 3a). Absent: anyone may run the human-only commands. Rename the shipped `*.example.yaml` to use them. |
 | `config/contracts/*.yaml` | Per phase: agent, skills, tools, reads, outputs (required headings, template), rules, checks, `max_attempts`. |
 | `agents/*.md` | Roles: front matter `id`, `description`, `tools`, `skills`, `model_hint`; the body is the prompt. `{req}` and `{task}` are substituted. |
 | `skills/*/SKILL.md` | Shared knowledge, copied to `.claude/skills` and embedded in headless prompts. |
@@ -188,7 +285,7 @@ Both modes share the same protection:
 - **Automatic:** `aiws run`.
 - **Interactive:** open `claude` on branch `aiws/REQ-001` and ask *"use the architect agent for REQ-001"*. The hook infers the phase from `state.yaml` and blocks writes that belong to another phase. Such a session may also run `aiws run` and `aiws stop`, and write its own notes outside the workspace; git commands and the gate commands stay blocked. Agents started by `aiws run` get none of these allowances.
 
-On `main`, outside any requirement, you may use Claude to maintain `aiws/` itself (agents, skills, config). Claude can also coordinate the workflow by running `aiws new` (not with `--from-issue` or `--from-doc`), `aiws run` or `aiws status`; each run still stops at the human gates. `source-legacy/`, `requirements/`, `state.yaml` and `approvals/` stay locked. An AI can never run the gate commands `gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon` or `unlock`, and inside a phase it cannot start a nested `aiws run` either.
+On `main`, outside any requirement, you may use Claude to maintain `aiws/` itself (agents, skills, config). Claude can also coordinate the workflow by running `aiws new` (not with `--from-issue` or `--from-doc`), `aiws run` or `aiws status`; each run still stops at the human gates. `source-legacy/`, `requirements/`, `state.yaml` and `approvals/` stay locked. An AI can never run the gate commands `gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon`, `unlock` or `assign`, and inside a phase it cannot start a nested `aiws run` either.
 
 To see the prompt an agent will receive: `aiws prompt REQ-001 design`.
 
@@ -200,7 +297,7 @@ To see the prompt an agent will receive: `aiws prompt REQ-001 design`.
 - `aiws board` puts every requirement on one page (`aiws/work/board.html`, or `--out FILE`; `--serve` for a live page on 127.0.0.1): state, what waits for a person and the command to run, pull request, cost, time and last activity, with links to the reports, over every git worktree of the repository (`--this-checkout` for this one only; section 3).
 - `aiws drift [REQ-001 ...]` checks that the design of finished requirements still holds (all of them when none is named). For each one, a fresh agent run compares the claims of `02-design.md`, `03-test-spec.md` and `api-contract.yaml` (decisions, endpoints, schemas, columns, files, functions, test cases) with the code as it is today, and answers with each claim the code no longer matches, with a `file:line` in the code as evidence, and a summary line. The orchestrator writes that answer to `aiws/work/REQ-001/drift/<date>.md` and commits nothing. The run is read-only: Claude gets only Read, Grep and Glob (no shell, no MCP tool), Codex runs in its read-only sandbox, the guard hook denies every write and diff-scope reverts any change and fails the run. An answer with no summary line, or a finding with no `file:line` in the code, is sent back once with the reason. Exit code 0 means no drift, 1 drift found, 2 a requirement could not be checked, 75 the AI usage limit: a scheduled CI job can run `aiws drift` and keep the reports as artifacts. `--dry-run` prints the prompt and runs nothing. The runs leave their evidence in `aiws/work/_drift/evidence/runs/`; `phases: {drift: {adapter: codex}}` in `runtime.yaml` runs it on Codex. A workspace made before this command gets its agent (`aiws/agents/drift-checker.md`) and contract (`aiws/config/contracts/drift.yaml`) from `aiws upgrade`.
 - Task commits carry the trailers `REQ-ID`, `Task`, `Tests` and `AIWS-Run`; `git log --grep "REQ-ID: REQ-001"` lists every change of a requirement.
-- CI runs `aiws check commit-trailer --req REQ-001`, `aiws check approvals --req REQ-001` (enable `require_signed` to require GPG/SSH-signed approvals via `aiws approve --sign`), `aiws trace REQ-001` and `aiws check build`. The last one re-runs every `<side>_lint`, `<side>_build` and `<side>_test` command of `policies.yaml`, so code about to be merged is rebuilt and retested outside the AI run.
+- CI runs `aiws check commit-trailer --req REQ-001`, `aiws check approvals --req REQ-001` (enable `require_signed` to require GPG/SSH-signed approvals via `aiws approve --sign`; with `roles.yaml` on the base branch it also checks each approver's role, section 3a), `aiws check roles`, `aiws trace REQ-001` and `aiws check build`. The last one re-runs every `<side>_lint`, `<side>_build` and `<side>_test` command of `policies.yaml`, so code about to be merged is rebuilt and retested outside the AI run.
 
 ## 8. Cost
 

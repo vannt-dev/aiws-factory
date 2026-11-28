@@ -43,7 +43,20 @@ export function saveState(ws, st) {
 
 // Keep the human-readable fields at the top of state.yaml.
 function orderState(st) {
-  const keys = ['req_id', 'title', 'requirement', 'branch', 'base_branch', 'base_commit', 'profile', 'phase', 'status', 'paused', 'reason'];
+  const keys = [
+    'req_id',
+    'title',
+    'requirement',
+    'branch',
+    'base_branch',
+    'base_commit',
+    'profile',
+    'team',
+    'phase',
+    'status',
+    'paused',
+    'reason',
+  ];
   const out = {};
   for (const k of keys) if (st[k] !== undefined) out[k] = st[k];
   for (const [k, v] of Object.entries(st)) if (!(k in out)) out[k] = v;

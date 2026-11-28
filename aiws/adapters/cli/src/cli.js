@@ -30,7 +30,7 @@ Setup
                                        knowledge commit), and skips the AI run when nothing changed
 
 Requirement lifecycle
-  aiws new REQ-001 [--worktree PATH] [--profile NAME] [--from-issue N|URL | --from-doc FILE] [--base BRANCH]
+  aiws new REQ-001 [--worktree PATH] [--profile NAME] [--from-issue N|URL | --from-doc FILE] [--base BRANCH] [--team T]
                                        create aiws/work/REQ-001 and branch aiws/REQ-001; its pull request goes
                                        into the current branch, or into base_branch of workflow.yaml when the
                                        current one is a local branch without an upstream (a worktree slot's
@@ -67,12 +67,16 @@ Requirement lifecycle
                                        only (--this-checkout: this checkout only)
   aiws board --serve [--port N]        the same page live on http://127.0.0.1:4319 (or port N), this computer
                                        only, rendered on every request and reloading every 10 s; Ctrl+C stops it
+  aiws board --mine                    only the requirements waiting on you: at a gate (design, pr) your roles
+                                       may approve, or at a question you may answer (with --out or --serve too)
+  aiws whoami                          your git email, whether you joined, your roles (project-wide and per
+                                       team), what you may run and the requirements waiting on you
 
 Human-only (refuse to run inside an AI session; confirm interactively or pass --yes)
   aiws gate REQ-001                    the decision that waits, as a menu: approve, reject, answer, open the
                                        report or decide later (also offered when \`aiws run\` stops at a gate in
                                        a terminal; --no-menu on run skips it)
-  aiws approve REQ-001 design|pr [-m NOTE] [--sign] [--no-merge-check]
+  aiws approve REQ-001 design|pr [-m NOTE] [--sign] [--no-merge-check] [--as ROLE] [--final -m REASON]
   aiws reject  REQ-001 design|pr -m FEEDBACK [--sign]
   aiws reject  REQ-001 pr --from-pr[=URL] [-m FEEDBACK]
                                        send the review comments of the draft pull request (inline ones with
@@ -93,6 +97,11 @@ Human-only (refuse to run inside an AI session; confirm interactively or pass --
   aiws abandon REQ-001 -m REASON       drop a requirement that will not be finished: recorded with the reason,
                                        its source lock released, its branch and work kept; nothing runs it again
   aiws unlock                          release a stale source lock
+  aiws assign REQ-001 --team T         move a requirement to another team of aiws/config/roles.yaml
+  aiws join [--email E]                a new member's first command when aiws/config/roles.yaml is on: sets the
+                                       git email of this repository (with --email), records that you joined on
+                                       this machine and shows your roles; until then every command that changes
+                                       something refuses (no confirmation asked)
   aiws detect --write [--force]        merge the detected sides and commands into policies.yaml (configuration
                                        people own; no confirmation asked, but refused inside an AI session)
 
@@ -100,7 +109,8 @@ Checks (for CI and debugging)
   aiws trace REQ-001                   AC -> TC -> task -> commit -> test matrix (exit 1 on gaps)
   aiws check diff-scope --req R [--phase P] [--task T] [--base REV]
   aiws check commit-trailer --req R [--range A..B]
-  aiws check approvals --req R
+  aiws check approvals --req R [--base REV]   roles are read from REV (default: <remote>/<base branch>)
+  aiws check roles                     validate aiws/config/roles.yaml and aiws/config/teams/*.yaml
   aiws check api-contract --req R      lint api-contract.yaml and compare it with the backend's OpenAPI document,
                                        and with its code when commands.api_contract_be is set (as the review does)
   aiws check build                     run every <side>_build and <side>_test command of policies.yaml
@@ -128,6 +138,9 @@ const VALUE_FLAGS = new Set([
   '--from-issue',
   '--from-doc',
   '--port',
+  '--team',
+  '--as',
+  '--email',
 ]);
 
 export function parseArgs(argv) {
@@ -153,7 +166,14 @@ export async function main(argv) {
     log(version());
     return 0;
   }
-  const human = { yes: Boolean(flags.yes), message: flags.message, sign: Boolean(flags.sign), fromPr: flags['from-pr'] };
+  const human = {
+    yes: Boolean(flags.yes),
+    message: flags.message,
+    sign: Boolean(flags.sign),
+    fromPr: flags['from-pr'],
+    as: flags.as,
+    final: Boolean(flags.final),
+  };
 
   switch (cmd) {
     case undefined:
@@ -189,6 +209,7 @@ export async function main(argv) {
         fromIssue: flags['from-issue'],
         fromDoc: flags['from-doc'],
         base: flags.base,
+        team: flags.team,
       });
       return 0;
     case 'run':
@@ -215,7 +236,19 @@ export async function main(argv) {
       C.report(a1, { out: flags.out });
       return 0;
     case 'board':
-      await C.board({ out: flags.out, serve: Boolean(flags.serve), port: flags.port, thisCheckout: Boolean(flags['this-checkout']) });
+      await C.board({
+        out: flags.out,
+        serve: Boolean(flags.serve),
+        port: flags.port,
+        thisCheckout: Boolean(flags['this-checkout']),
+        mine: Boolean(flags.mine),
+      });
+      return 0;
+    case 'whoami':
+      C.whoami();
+      return 0;
+    case 'join':
+      C.join({ email: flags.email });
       return 0;
     case 'gate':
       await C.gate(a1);
@@ -238,6 +271,9 @@ export async function main(argv) {
     case 'resume':
       await C.resume(a1, { ...human, budget: flags.budget });
       return 0;
+    case 'assign':
+      await C.assign(a1, { ...human, team: flags.team });
+      return 0;
     case 'abandon':
       await C.abandon(a1, human);
       return 0;
@@ -251,9 +287,10 @@ export async function main(argv) {
       if (a1 === 'diff-scope') C.checkDiffScope(flags);
       else if (a1 === 'commit-trailer') C.checkCommitTrailers(flags);
       else if (a1 === 'approvals') C.checkApprovals(flags);
+      else if (a1 === 'roles') C.checkRolesCmd();
       else if (a1 === 'build') C.checkBuild();
       else if (a1 === 'api-contract') C.checkApiContractCmd(flags);
-      else throw new AiwsError(`Unknown check '${a1}'. Use diff-scope | commit-trailer | approvals | build | api-contract`);
+      else throw new AiwsError(`Unknown check '${a1}'. Use diff-scope | commit-trailer | approvals | roles | build | api-contract`);
       return process.exitCode ?? 0;
     case 'guard': {
       let ws;

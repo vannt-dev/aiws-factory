@@ -21,7 +21,11 @@
       "Bash(aiws resume)",
       "Bash(aiws resume *)",
       "Bash(aiws unlock)",
-      "Bash(aiws unlock *)"
+      "Bash(aiws unlock *)",
+      "Bash(aiws assign)",
+      "Bash(aiws assign *)",
+      "Bash(aiws join)",
+      "Bash(aiws join *)"
     ]
   },
   "hooks": {

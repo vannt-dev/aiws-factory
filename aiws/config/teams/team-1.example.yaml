@@ -1,0 +1,7 @@
+# Một team = một file aiws/config/teams/<tên-team>.yaml (tên tuỳ đặt: team-1, thanh-toan, ...; chữ, số, - và _).
+# File mẫu: đổi tên thành team-1.yaml để dùng. Chỉ gán email vào các vị trí đã khai trong roles.yaml.
+# Techlead của team nên là người sửa file này (CODEOWNERS), PM/owner giữ roles.yaml.
+techlead: [techlead1@cong-ty.vn]
+testlead: [testlead1@cong-ty.vn]
+tester: [tester1@cong-ty.vn, tester2@cong-ty.vn]
+developer: [dev1@cong-ty.vn, dev2@cong-ty.vn, dev3@cong-ty.vn]
