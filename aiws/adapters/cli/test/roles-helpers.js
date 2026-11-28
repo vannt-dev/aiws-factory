@@ -73,4 +73,3 @@ export function withTeams(root) {
   git(root, ['commit', '-q', '-m', 'roles and teams']);
   join(root, ...emailsOf(TEAM_ROLES, TEAM_1, TEAM_2));
 }
-

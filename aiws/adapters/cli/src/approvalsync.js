@@ -64,7 +64,9 @@ export function pushVote(ws, branch, remote) {
   }
   const again = push();
   if (again.status !== 0) {
-    throw new AiwsError(`Your vote is committed on ${branch} but git push ${remote} ${branch} failed:\n${(again.stderr || again.stdout).trim()}`);
+    throw new AiwsError(
+      `Your vote is committed on ${branch} but git push ${remote} ${branch} failed:\n${(again.stderr || again.stdout).trim()}`
+    );
   }
 }
 

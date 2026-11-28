@@ -49,7 +49,11 @@ test('a vote committed by someone else than the email it records fails', () => {
 test('a vote by someone without the role for the team fails, even if the branch grants it in roles.yaml', () => {
   const root = atDesignGate();
   // the requirement branch makes the developer a techlead and the CLI lets them vote
-  writeFile(root, 'aiws/config/teams/team-1.yaml', 'techlead: [binh@cty.vn, dung@cty.vn]\ntestlead: [ha@cty.vn]\ntester: [lan@cty.vn]\ndeveloper: [dung@cty.vn]\n');
+  writeFile(
+    root,
+    'aiws/config/teams/team-1.yaml',
+    'techlead: [binh@cty.vn, dung@cty.vn]\ntestlead: [ha@cty.vn]\ntester: [lan@cty.vn]\ndeveloper: [dung@cty.vn]\n'
+  );
   git(root, ['commit', '-qam', 'make me techlead']);
   ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('dung@cty.vn'));
   const r = check(root);

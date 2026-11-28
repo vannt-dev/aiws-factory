@@ -33,7 +33,10 @@ gates:
 function load(files) {
   return loadRoles(
     (rel) => files[rel] ?? null,
-    () => Object.keys(files).filter((f) => f.startsWith('teams/')).map((f) => f.slice('teams/'.length))
+    () =>
+      Object.keys(files)
+        .filter((f) => f.startsWith('teams/'))
+        .map((f) => f.slice('teams/'.length))
   );
 }
 
@@ -96,7 +99,10 @@ test('team files: loaded by file name, may not repeat a team of roles.yaml or us
     /team 'thanh-toan' is declared in roles\.yaml and teams\/thanh-toan\.yaml/
   );
   assert.throws(() => load({ 'roles.yaml': SAMPLE_ROLES, 'teams/team-1.yaml': 'qa: [a@b]\n' }), /teams\/team-1\.yaml: unknown role 'qa'/);
-  assert.throws(() => load({ 'roles.yaml': SAMPLE_ROLES, 'teams/team-1.yaml': 'roles: { x: {} }\n' }), /teams\/team-1\.yaml: unknown role 'roles'/);
+  assert.throws(
+    () => load({ 'roles.yaml': SAMPLE_ROLES, 'teams/team-1.yaml': 'roles: { x: {} }\n' }),
+    /teams\/team-1\.yaml: unknown role 'roles'/
+  );
 });
 
 test('no roles.yaml means roles are off', () => {

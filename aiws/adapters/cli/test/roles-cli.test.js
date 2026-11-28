@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { makeWorkspace, aiws, ok, state, git } from './helpers.js';
 import { as, join, withRoles } from './roles-helpers.js';
 
-
 test('without roles.yaml anyone may approve, as before', () => {
   const root = makeWorkspace({ discover: true });
   ok(root, ['new', 'REQ-001'], as('x@y.z'));

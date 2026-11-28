@@ -37,7 +37,8 @@ const lower = (list) => (Array.isArray(list) ? list.map((e) => String(e).trim().
 export function validateRoles(raw, teamFiles = {}) {
   const problems = [];
   const roles = raw?.roles;
-  if (!roles || typeof roles !== 'object' || Array.isArray(roles)) return ['roles.yaml: `roles` must map role names to { can, inherits, final_say }'];
+  if (!roles || typeof roles !== 'object' || Array.isArray(roles))
+    return ['roles.yaml: `roles` must map role names to { can, inherits, final_say }'];
   const known = new Set(Object.keys(roles));
   const roleRef = (where, r) => {
     if (!known.has(r)) problems.push(`${where}: unknown role '${r}'`);
@@ -86,7 +87,7 @@ export function validateRoles(raw, teamFiles = {}) {
  */
 export function loadRoles(readFile, listTeams) {
   const text = readFile('roles.yaml');
-  if (text == null) return null;
+  if (text === null || text === undefined) return null;
   const parse = (rel, t) => {
     try {
       return YAML.parse(t) ?? {};
@@ -141,14 +142,21 @@ export function loadRolesAtRev(root, rev) {
     },
     () => {
       const r = git(root, ['ls-tree', '--name-only', `${rev}:aiws/config/teams`], { allowFail: true });
-      return r.status === 0 ? r.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : [];
+      return r.status === 0
+        ? r.stdout
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
     }
   );
 }
 
 /** Roles the configuration gives `email` directly: project-wide ones plus those of `team`. */
 function directRoles(cfg, email, team) {
-  const e = String(email ?? '').trim().toLowerCase();
+  const e = String(email ?? '')
+    .trim()
+    .toLowerCase();
   const out = new Set();
   if (!e) return out;
   for (const [r, list] of Object.entries(cfg.members)) if (list.includes(e)) out.add(r);
@@ -212,7 +220,9 @@ export function hasFinalSay(cfg, email, team) {
 
 /** The teams where `email` holds a role of its own (project-wide roles left out), each with those roles. */
 export function teamRolesOf(cfg, email) {
-  const e = String(email ?? '').trim().toLowerCase();
+  const e = String(email ?? '')
+    .trim()
+    .toLowerCase();
   const out = {};
   if (!e) return out;
   for (const [team, body] of Object.entries(cfg.teams)) {

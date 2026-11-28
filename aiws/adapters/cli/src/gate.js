@@ -120,12 +120,14 @@ function approvalsDir(ws, req) {
 export function listApprovals(ws, req, gate) {
   const dir = approvalsDir(ws, req);
   if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir)
-    .filter((f) => new RegExp(`^${gate}-(\\d+|r\\d+-[a-z0-9-]+)\\.yaml$`).test(f))
-    .map((f) => ({ file: path.join(dir, f), name: f, ...readYaml(path.join(dir, f)) }))
-    // by time: per-person names (design-r2-ha-cty-vn.yaml) do not sort in the order they were written
-    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')) || a.name.localeCompare(b.name));
+  return (
+    fs
+      .readdirSync(dir)
+      .filter((f) => new RegExp(`^${gate}-(\\d+|r\\d+-[a-z0-9-]+)\\.yaml$`).test(f))
+      .map((f) => ({ file: path.join(dir, f), name: f, ...readYaml(path.join(dir, f)) }))
+      // by time: per-person names (design-r2-ha-cty-vn.yaml) do not sort in the order they were written
+      .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')) || a.name.localeCompare(b.name))
+  );
 }
 
 export function hashArtifacts(ws, req, artifacts) {
@@ -147,7 +149,10 @@ export function recordApproval(ws, req, { gate, decision, by, email, role, round
   const vote = round !== undefined && email;
   const suffix = decision === 'approved' || decision === 'merged' ? '' : `-${decision.replace(/_/g, '-')}`;
   const base = vote
-    ? `${gate}-r${round}-${email.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}${suffix}`
+    ? `${gate}-r${round}-${email
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')}${suffix}`
     : `${gate}-${pad(listApprovals(ws, req, gate).length + 1)}`;
   const file = path.join(approvalsDir(ws, req), `${base}.yaml`);
   if (fs.existsSync(file)) throw new AiwsError(`Approval ${file} already exists`);

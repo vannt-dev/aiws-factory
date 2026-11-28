@@ -29,7 +29,10 @@ test('one vote is not enough: the gate waits for the missing role and only the v
   ]);
   assert.match(aiws(root, ['status', 'REQ-001']).out, /waiting for: testlead/);
   const choice = gateChoices(Workspace.open(root), loadState(Workspace.open(root), 'REQ-001'));
-  assert.ok(choice.lines.some((l) => /^Waiting for: testlead \(ha@cty\.vn\)$/.test(l)), choice.lines.join('\n'));
+  assert.ok(
+    choice.lines.some((l) => /^Waiting for: testlead \(ha@cty\.vn\)$/.test(l)),
+    choice.lines.join('\n')
+  );
   const second = approve(root, 'ha@cty.vn');
   assert.equal(second.status, 0, second.out);
   const st = state(root);

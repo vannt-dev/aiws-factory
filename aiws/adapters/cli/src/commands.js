@@ -34,7 +34,19 @@ import { detectStacks, reportText } from './stacks.js';
 import { loadRolesFromDisk, loadRolesAtRev, rolesOf, hasFinalSay, can } from './roles.js';
 import { gateNeeds, gateProgress, waitingFor, missingRoles, gateWaiting } from './gate.js';
 import { remoteFor, pullBranch, pushVote } from './approvalsync.js';
-import { requireHuman, requirePermission, requireMember, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
+import {
+  requireHuman,
+  requirePermission,
+  requireMember,
+  currentEmail,
+  teamOf,
+  inAiSession,
+  currentUser,
+  recordApproval,
+  hashArtifacts,
+  listApprovals,
+  designApprovalStatus,
+} from './gate.js';
 import { recordJoined } from './joined.js';
 import { waitingOn, whoamiLines, noRightsWarning } from './whoami.js';
 import { buildPrompt } from './prompt.js';
@@ -736,12 +748,17 @@ function prepareVote(ws, st, gate, opts) {
   if (p.complete) throw new AiwsError(`The ${gate} gate of ${st.req_id} already has every vote it needs (round ${p.round}).`);
   const prior = p.votes.find((v) => v.email === email);
   if (prior) {
-    throw new AiwsError(`${email} already approved this round (as ${prior.role ?? 'final say'}); waiting for: ${missingRoles(ws, st, gate, cfg, p)}.`);
+    throw new AiwsError(
+      `${email} already approved this round (as ${prior.role ?? 'final say'}); waiting for: ${missingRoles(ws, st, gate, cfg, p)}.`
+    );
   }
   if (opts.final) {
     if (!opts.message || opts.message === true) throw new AiwsError('--final needs the reason: -m "why one approval is enough here"');
     if (!hasFinalSay(cfg, email, team)) {
-      throw new AiwsError(`'${email}' has no role with the final say for ${team ? `team '${team}'` : 'this workspace'}: drop --final to vote.`, 3);
+      throw new AiwsError(
+        `'${email}' has no role with the final say for ${team ? `team '${team}'` : 'this workspace'}: drop --final to vote.`,
+        3
+      );
     }
     return { cfg, email, round: p.round, role: null, finalSay: true, progress: p, completes: true };
   }
@@ -763,9 +780,14 @@ function prepareVote(ws, st, gate, opts) {
 
 /** Commits a vote that does not complete its gate yet: only the record, the state stays at the gate. */
 function commitPartialVote(ws, st, gate, vote, file, by, opts) {
-  G.commit(ws.root, `chore(${st.req_id}): ${gate} vote by ${by} as ${vote.role}\n\nREQ-ID: ${st.req_id}\nAIWS-Approval: ${file}\n`, [file], {
-    sign: opts.sign,
-  });
+  G.commit(
+    ws.root,
+    `chore(${st.req_id}): ${gate} vote by ${by} as ${vote.role}\n\nREQ-ID: ${st.req_id}\nAIWS-Approval: ${file}\n`,
+    [file],
+    {
+      sign: opts.sign,
+    }
+  );
   log(`Vote recorded as ${vote.role} (${file}). ${waitingFor(ws, st, gate, vote.cfg)}`);
 }
 
