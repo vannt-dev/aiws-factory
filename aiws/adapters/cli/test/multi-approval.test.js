@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { makeWorkspace, aiws, ok, state, git, writeFile, mergeToMain } from './helpers.js';
 import { as, withTeams } from './roles-helpers.js';
@@ -184,3 +186,39 @@ test('board --mine: a requirement stops waiting on a person once they voted, and
   // lan (tester) may not approve the design at all
   assert.match(ok(root, ['board', '--mine'], as('lan@cty.vn')).stdout, /Nothing waits on you/);
 });
+
+test('review I4: votes that complete the gate together (a race) are finished by the next approve', () => {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('binh@cty.vn'));
+  // the testlead's vote arrived from another machine through a rebase: both records, the state still at the gate
+  const mine = readFileRel(root, 'aiws/work/REQ-001/approvals/design-r1-binh-cty-vn.yaml');
+  writeFile(
+    root,
+    'aiws/work/REQ-001/approvals/design-r1-ha-cty-vn.yaml',
+    mine.replace(/binh@cty\.vn/g, 'ha@cty.vn').replace('role: techlead', 'role: testlead')
+  );
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'vote', '--author', 'X <ha@cty.vn>']);
+  assert.equal(state(root).phase, 'design_approval');
+  assert.match(aiws(root, ['status', 'REQ-001']).out, /every vote is in: run `aiws approve REQ-001 design` to finish the gate/);
+  const r = approve(root, 'lan@cty.vn');
+  assert.equal(r.status, 3, 'finishing still needs approve.design');
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('an@cty.vn'));
+  assert.notEqual(state(root).phase, 'design_approval');
+});
+
+test('review I7: a design approved while roles were off stays approved when roles.yaml adds needs', () => {
+  const root = makeWorkspace({ discover: true });
+  ok(root, ['new', 'REQ-001']);
+  ok(root, ['run', 'REQ-001']);
+  ok(root, ['approve', 'REQ-001', 'design', '--yes']);
+  withTeams(root);
+  ok(root, ['run', 'REQ-001'], as('an@cty.vn'));
+  const st = state(root);
+  assert.ok(!st.history.some((h) => h.result === 'approval_invalidated'), JSON.stringify(st.history.at(-1)));
+  assert.notEqual(st.phase, 'design_approval');
+});
+
+function readFileRel(root, rel) {
+  return fs.readFileSync(path.join(root, rel), 'utf8');
+}

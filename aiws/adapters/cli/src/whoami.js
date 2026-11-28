@@ -97,7 +97,9 @@ export function remoteWaiting(ws, cfg, email, known) {
     if (!st) continue;
     st.history ??= [];
     const dir = `aiws/work/${req}/approvals`;
-    const names = G.git(ws.root, ['ls-tree', '--name-only', `${ref}:${dir}`], { allowFail: true }).stdout.split('\n').filter(Boolean);
+    const names = G.git(ws.root, ['ls-tree', '--name-only', `${ref}:${dir}`], { allowFail: true })
+      .stdout.split('\n')
+      .filter(Boolean);
     const records = [];
     for (const name of names.filter((n) => n.endsWith('.yaml'))) {
       try {

@@ -175,22 +175,21 @@ export function gateNeeds(cfg, gate) {
 
 /**
  * Where a gate that needs several roles stands in its current round (`state.yaml -> gate_round` counts the times
- * the requirement entered the gate). A round's votes are its approved (at the PR gate: merged) records. A vote
- * written before roles.yaml existed (no role) settles the gate as it always did.
+ * the requirement entered the gate). A round's votes are its approved (at the PR gate: merged) records. An
+ * approval written while the gate needed no roles (no `round`) settles a gate already passed as it always did;
+ * at the gate itself only the votes of the current round count.
  */
 export function gateProgress(ws, st, gate, cfg, { records = null } = {}) {
   const round = st.gate_round?.[gate] ?? 0;
   const needs = gateNeeds(cfg, gate);
+  const atGate = st.status === 'waiting_human' && ws.workflow.phases.find((p) => p.id === st.phase)?.gate === gate;
   // `records`: the approval records of another branch (a requirement known only from the remote)
   const all = records ? records.filter((a) => a.gate === gate) : listApprovals(ws, st.req_id, gate);
   const votes = all.filter(
-    (a) => (a.round ?? 0) === round && (a.decision === 'approved' || a.decision === 'merged')
+    (a) => (a.round === round || (a.round === undefined && !atGate)) && (a.decision === 'approved' || a.decision === 'merged')
   );
   const final = votes.find((v) => v.final_say) ?? null;
-  // an old-style vote stands for a gate already passed; at the gate itself only votes of this feature count
-  // (a requirement waiting at the gate when roles.yaml was added keeps its round-0 records of earlier rounds)
-  const atGate = st.status === 'waiting_human' && ws.workflow.phases.find((p) => p.id === st.phase)?.gate === gate;
-  const legacy = atGate ? null : (votes.find((v) => !v.role && !v.final_say) ?? null);
+  const legacy = votes.find((v) => v.round === undefined && !v.final_say) ?? null;
   const covered = new Set(votes.map((v) => v.role).filter(Boolean));
   const missing = needs.filter((r) => !covered.has(r));
   const complete = Boolean(final || legacy) || (needs.length > 0 && missing.length === 0);
@@ -213,11 +212,17 @@ export function missingRoles(ws, st, gate, cfg, p = gateProgress(ws, st, gate, c
     .join(', ');
 }
 
-/** "waiting for: testlead (ha@cty.vn)" while a gate still needs roles, else null. */
+/**
+ * "waiting for: testlead (ha@cty.vn)" while a gate still needs roles. When the votes are all in but the
+ * requirement still waits at the gate (two votes that completed it together, through a rebase), says how to
+ * finish it. Null otherwise.
+ */
 export function waitingFor(ws, st, gate, cfg) {
   if (!gateNeeds(cfg, gate).length) return null;
   const p = gateProgress(ws, st, gate, cfg);
-  return p.complete ? null : `waiting for: ${missingRoles(ws, st, gate, cfg, p)}`;
+  if (!p.complete) return `waiting for: ${missingRoles(ws, st, gate, cfg, p)}`;
+  const atGate = st.status === 'waiting_human' && ws.workflow.phases.find((x) => x.id === st.phase)?.gate === gate;
+  return atGate ? `every vote is in: run \`aiws approve ${st.req_id} ${gate}\` to finish the gate` : null;
 }
 
 /** "waiting for: ..." for a requirement at a gate that still needs roles; null otherwise (or roles.yaml broken). */

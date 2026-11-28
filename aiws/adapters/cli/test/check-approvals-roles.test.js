@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeWorkspace, aiws, ok, state, git, writeFile, KIT } from './helpers.js';
+import { makeWorkspace, aiws, ok, state, git, writeFile, readFile, KIT } from './helpers.js';
 import { as, withTeams, join, TEAM_ROLES } from './roles-helpers.js';
 
 /** A team-1 requirement on its branch, waiting at the design gate; roles.yaml and team files are on main. */
@@ -111,4 +111,93 @@ test('aiws-gates.yml validates roles before the approvals', () => {
   const roles = wf.indexOf('check roles');
   assert.ok(roles > 0, 'a check roles step');
   assert.ok(roles < wf.indexOf('check approvals'), 'before the approvals step');
+});
+
+// ---- final review findings: each one first reproduced here
+
+/** Edits state.yaml of the requirement branch by hand and commits it as `author`. */
+function editState(root, author, edit) {
+  const file = path.join(root, 'aiws/work/REQ-001/state.yaml');
+  fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')));
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'edit state', '--author', `X <${author}>`]);
+}
+
+test('review C1: a base that does not resolve fails the check instead of turning roles off', () => {
+  const root = atDesignGate();
+  const r = aiws(root, ['check', 'approvals', '--req', 'REQ-001', '--base', 'nope'], as('dung@cty.vn'));
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /base 'nope' does not resolve/);
+});
+
+test('review C1: aiws-gates.yml names the base of the pull request', () => {
+  const wf = fs.readFileSync(path.join(KIT, '..', '.github', 'workflows', 'aiws-gates.yml'), 'utf8');
+  assert.match(wf, /check approvals --req "\$REQ" --base "origin\/\$BASE_REF"/);
+  assert.match(wf, /BASE_REF: \$\{\{ github\.base_ref \}\}/);
+});
+
+test('review C2: moving the phase past the design gate by hand, with no vote, fails', () => {
+  const root = atDesignGate();
+  editState(root, 'dung@cty.vn', (t) =>
+    t.replace(/^phase: design_approval$/m, 'phase: planning').replace(/^status: waiting_human$/m, 'status: running')
+  );
+  const r = check(root);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /design gate: round 1 is missing techlead, testlead/);
+});
+
+test('review C3: at a gate without needs every added record is checked against the permission', () => {
+  const root = atDesignGate();
+  // no gates section: one approver is enough, but it must be one who may approve
+  writeFile(root, 'aiws/config/roles.yaml', TEAM_ROLES.replace(/gates:[\s\S]*$/, ''));
+  git(root, ['commit', '-qam', 'no gates']);
+  git(root, ['switch', '-q', 'main']);
+  git(root, ['merge', '-q', 'aiws/REQ-001', '--no-edit']);
+  git(root, ['switch', '-q', 'aiws/REQ-001']);
+  writeFile(
+    root,
+    'aiws/work/REQ-001/approvals/design-01.yaml',
+    'gate: design\ndecision: approved\nby: x\nat: "2030-01-01T00:00:00Z"\nemail: dung@cty.vn\n'
+  );
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'vote', '--author', 'X <dung@cty.vn>']);
+  let r = check(root);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /design-01\.yaml: dung@cty\.vn may not run 'approve\.design'/);
+  // a record without an email, added on the branch, is no old record: it fails too
+  writeFile(root, 'aiws/work/REQ-001/approvals/design-02.yaml', 'gate: design\ndecision: approved\nby: x\nat: "2030-01-02T00:00:00Z"\n');
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'vote 2', '--author', 'X <dung@cty.vn>']);
+  r = check(root);
+  assert.match(r.out, /design-02\.yaml: no email/);
+});
+
+test('review I5: an approval record changed after it was added fails', () => {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('binh@cty.vn'));
+  const file = 'aiws/work/REQ-001/approvals/design-r1-binh-cty-vn.yaml';
+  writeFile(root, file, readFile(root, file).replace('round: 1', 'round: 2'));
+  git(root, ['commit', '-qam', 'move the vote', '--author', 'X <dung@cty.vn>']);
+  const r = check(root);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /design-r1-binh-cty-vn\.yaml: changed after it was added \(by dung@cty\.vn\)/);
+});
+
+test('review I6: a team changed in state.yaml by someone who may not assign fails', () => {
+  const root = atDesignGate();
+  editState(root, 'dung@cty.vn', (t) => t.replace(/^team: team-1$/m, 'team: team-2'));
+  join(root, 'chi@cty.vn');
+  ok(root, ['approve', 'REQ-001', 'design', '--yes', '--final', '-m', 'mine now'], as('chi@cty.vn'));
+  const r = check(root);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /team changed from team-1 to team-2 by dung@cty\.vn, who may not run 'assign'/);
+});
+
+test('review I6: a team changed by aiws assign of an owner passes', () => {
+  const root = atDesignGate();
+  join(root, 'o@cty.vn');
+  ok(root, ['assign', 'REQ-001', '--team', 'team-2', '--yes'], as('o@cty.vn'));
+  ok(root, ['approve', 'REQ-001', 'design', '--yes', '--final', '-m', 'ok'], as('an@cty.vn'));
+  const r = check(root);
+  assert.equal(r.status, 0, r.out);
 });

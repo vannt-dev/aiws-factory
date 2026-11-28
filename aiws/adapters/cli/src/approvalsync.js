@@ -49,11 +49,18 @@ export function pullBranch(ws, branch, remote) {
  * Pushes the vote just committed on `branch`. A push refused because another vote reached the remote first is
  * rebased onto it and pushed once more; a rebase that conflicts is undone and reported.
  */
-export function pushVote(ws, branch, remote) {
+export function pushVote(ws, branch, remote, { sign = false } = {}) {
   const push = () => G.git(ws.root, ['push', '-q', '-u', remote, branch], { allowFail: true });
-  if (push().status === 0) return;
+  const first = push();
+  if (first.status === 0) return;
+  // only a remote that moved on is rebased onto; any other refusal (rights, network) is reported as it is
+  if (!/\[rejected\]|non-fast-forward|fetch first/.test(first.stderr + first.stdout)) {
+    throw new AiwsError(`Your vote is committed on ${branch} but git push ${remote} ${branch} failed:
+${(first.stderr || first.stdout).trim()}`);
+  }
   fetchBranch(ws, branch, remote);
-  const rebase = G.git(ws.root, ['rebase', '-q', `${remote}/${branch}`], { allowFail: true });
+  // a signed vote stays signed: the rebase writes the commit again
+  const rebase = G.git(ws.root, ['rebase', '-q', ...(sign ? ['--gpg-sign'] : []), `${remote}/${branch}`], { allowFail: true });
   if (rebase.status !== 0) {
     G.git(ws.root, ['rebase', '--abort'], { allowFail: true });
     throw new AiwsError(

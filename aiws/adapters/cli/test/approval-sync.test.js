@@ -97,3 +97,25 @@ test('PR gate across machines: the second voter fetches the knowledge branch of 
   assert.equal(state(b).phase, 'knowledge_update');
   assert.equal(git(origin, ['rev-parse', 'aiws/REQ-001-knowledge']), git(b, ['rev-parse', 'HEAD']));
 });
+
+test('review I8: a rebased vote is signed again when the vote was signed', () => {
+  const { root, origin } = machineA();
+  const b = machine(origin);
+  git(b, ['switch', '-q', 'aiws/REQ-001']);
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('ha@cty.vn'));
+  fs.mkdirSync(path.join(b, 'aiws/work/REQ-001/approvals'), { recursive: true });
+  fs.writeFileSync(path.join(b, 'aiws/work/REQ-001/approvals/design-r1-x.yaml'), 'gate: design\n');
+  git(b, ['add', '-A']);
+  git(b, ['commit', '-q', '-m', 'vote']);
+  // a signing program that always fails: a rebase that signs cannot go through
+  git(b, ['config', 'gpg.program', 'false']);
+  assert.throws(() => pushVote(Workspace.open(b), 'aiws/REQ-001', 'origin', { sign: true }), /could not be pushed/);
+});
+
+test('review minor: a push refused for another reason than a newer remote says so', () => {
+  const { origin } = machineA();
+  const b = machine(origin);
+  git(b, ['switch', '-q', 'aiws/REQ-001']);
+  git(b, ['remote', 'set-url', '--push', 'origin', path.join(origin, 'missing.git')]);
+  assert.throws(() => pushVote(Workspace.open(b), 'aiws/REQ-001', 'origin'), /git push origin aiws\/REQ-001 failed/);
+});
