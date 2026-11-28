@@ -825,17 +825,32 @@ function approvePr(req, opts) {
 
   // The knowledge update happens on its own branch cut from the merged base. The base itself is never
   // checked out here, so this also works when it is checked out in another worktree.
+  // At a PR gate with several people the first vote creates it and the later ones add theirs to it.
   const kBranch = knowledgeBranch(st);
-  G.git(ws.root, ['switch', '-q', '-c', kBranch, baseRef]);
+  if (G.currentBranch(ws.root) !== kBranch) {
+    if (G.branchExists(ws.root, kBranch)) G.git(ws.root, ['switch', '-q', kBranch]);
+    else G.git(ws.root, ['switch', '-q', '-c', kBranch, baseRef]);
+  }
   // `git switch` moves the gitlinks but not the submodules: check out what the merged base records
   for (const sub of Object.keys(st.submodules ?? {})) checkoutGitlink(ws, sub);
   ({ ws, st } = openForHuman(req));
+  assertAt(st, def);
+  // read on the knowledge branch, where the earlier votes of this round are
+  const vote = prepareVote(ws, st, 'pr', opts);
+  const by = currentUser(ws.root);
+  const file = recordApproval(ws, req, {
+    gate: 'pr',
+    decision: 'merged',
+    by,
+    email: currentEmail(ws.root),
+    notes: opts.message,
+    ...(vote ? { round: vote.round, role: vote.role, finalSay: vote.finalSay } : {}),
+  });
+  if (vote && !vote.completes) return commitPartialVote(ws, st, 'pr', vote, file, by, opts);
   for (const [sub, s] of Object.entries(st.submodules ?? {})) {
     s.done = true;
     if (subMerges[sub]) s.merge = subMerges[sub];
   }
-  const by = currentUser(ws.root);
-  const file = recordApproval(ws, req, { gate: 'pr', decision: 'merged', by, email: currentEmail(ws.root), notes: opts.message });
   st.code_head = branchHead;
   st.branch = kBranch;
   addHistory(st, {
@@ -846,6 +861,7 @@ function approvePr(req, opts) {
     head: branchHead.slice(0, 7),
     merge: merged,
     ...(review ? { review: review.line } : {}),
+    ...(vote ? { voters: [...vote.progress.votes.map((v) => v.email), vote.email] } : {}),
   });
   if (def.release_lock) Lock.release(ws.root, req, { force: true });
   enterPhase(ws, st, def.on_approve);

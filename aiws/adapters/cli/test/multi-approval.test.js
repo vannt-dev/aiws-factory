@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeWorkspace, aiws, ok, state, git, writeFile } from './helpers.js';
+import { makeWorkspace, aiws, ok, state, git, writeFile, mergeToMain } from './helpers.js';
 import { as, withTeams } from './roles-helpers.js';
 import { Workspace } from '../src/workspace.js';
 import { loadState } from '../src/state.js';
@@ -131,4 +131,44 @@ test('a requirement approved before roles.yaml existed keeps its approval', () =
   ok(root, ['status', 'REQ-001'], as('an@cty.vn'));
   ok(root, ['check', 'approvals', '--req', 'REQ-001'], as('an@cty.vn'));
   assert.equal(state(root).phase, phase);
+});
+
+/** A team-1 requirement at the PR gate, its branch merged into main (pr needs techlead + tester). */
+function atPrGate() {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes', '--final', '-m', 'design ok'], as('an@cty.vn'));
+  ok(root, ['run', 'REQ-001'], as('dung@cty.vn'));
+  assert.equal(state(root).phase, 'pr_approval');
+  mergeToMain(root);
+  git(root, ['switch', '-q', 'aiws/REQ-001']);
+  return root;
+}
+
+test('PR gate: the first vote waits on the knowledge branch, the second completes it', () => {
+  const root = atPrGate();
+  let r = aiws(root, ['approve', 'REQ-001', 'pr', '--yes'], as('binh@cty.vn'));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /waiting for: tester \(lan@cty\.vn\)/);
+  assert.equal(git(root, ['branch', '--show-current']), 'aiws/REQ-001-knowledge');
+  assert.equal(state(root).phase, 'pr_approval');
+  assert.deepEqual(git(root, ['show', '--name-only', '--format=', 'HEAD']).split('\n'), [
+    'aiws/work/REQ-001/approvals/pr-r1-binh-cty-vn.yaml',
+  ]);
+  // the tester starts from the requirement branch: the vote of the techlead is on the knowledge branch
+  git(root, ['switch', '-q', 'aiws/REQ-001']);
+  r = aiws(root, ['approve', 'REQ-001', 'pr', '--yes'], as('lan@cty.vn'));
+  assert.equal(r.status, 0, r.out);
+  const st = state(root);
+  assert.equal(st.phase, 'knowledge_update');
+  assert.equal(st.branch, 'aiws/REQ-001-knowledge');
+  assert.deepEqual(st.history.filter((h) => h.result === 'merged').at(-1).voters, ['binh@cty.vn', 'lan@cty.vn']);
+});
+
+test('PR gate: a third vote after the gate is complete is refused', () => {
+  const root = atPrGate();
+  ok(root, ['approve', 'REQ-001', 'pr', '--yes'], as('binh@cty.vn'));
+  ok(root, ['approve', 'REQ-001', 'pr', '--yes'], as('lan@cty.vn'));
+  const r = aiws(root, ['approve', 'REQ-001', 'pr', '--yes'], as('an@cty.vn'));
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /is in phase 'knowledge_update', not 'pr_approval'/);
 });
