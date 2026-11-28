@@ -48,7 +48,7 @@ import {
   designApprovalStatus,
 } from './gate.js';
 import { recordJoined } from './joined.js';
-import { waitingOn, whoamiLines, noRightsWarning } from './whoami.js';
+import { waitingOn, whoamiLines, noRightsWarning, remoteWaitingLines } from './whoami.js';
 import { buildPrompt } from './prompt.js';
 import { buildTrace, traceMarkdown } from './trace.js';
 import { runStats, statsLine, workspaceStats, statsText, estimateFromHistory, estimateText } from './stats.js';
@@ -1487,8 +1487,11 @@ export async function board({ out, serve, port, thisCheckout = false, mine = fal
   const others = data.worktrees ? `, ${data.worktrees} other worktree(s) read` : '';
   log(`Board written: ${file} (${data.rows.length} requirement(s)${others}; reports refreshed beside them)`);
   if (only) {
-    if (!data.rows.length) log('Nothing waits on you.');
+    // requirements this machine knows only from the remote (another person ran them up to a gate)
+    const remote = remoteWaitingLines(ws, loadRolesFromDisk(ws), currentEmail(ws.root), { otherWorktrees });
+    if (!data.rows.length && !remote.length) log('Nothing waits on you.');
     for (const r of data.rows) log(`  ${r.req}  ${r.kept}  -> aiws gate ${r.req}`);
+    for (const line of remote) log(line);
   }
   return file;
 }

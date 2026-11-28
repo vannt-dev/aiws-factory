@@ -3,6 +3,8 @@ import { ACTIONS, loadRolesFromDisk, rolesOf, teamRolesOf, can, hasAnyRole } fro
 import { currentEmail, NOT_JOINED, NO_ROLE_HINT, gateNeeds, gateProgress } from './gate.js';
 import { joinedEntry } from './joined.js';
 import { buildBoard } from './board.js';
+import * as G from './git.js';
+import YAML from 'yaml';
 
 /**
  * Why requirement `st` waits on `email`, in a few words, or null when it does not. A requirement waits on a
@@ -10,7 +12,7 @@ import { buildBoard } from './board.js';
  * approve.<gate> at the design and pr gates, answer at a question. With roles off (`cfg` null) every waiting
  * requirement waits on everyone.
  */
-export function waitingOn(ws, st, cfg, email) {
+export function waitingOn(ws, st, cfg, email, { records = null } = {}) {
   if (st?.status !== 'waiting_human') return null;
   let def;
   try {
@@ -24,7 +26,7 @@ export function waitingOn(ws, st, cfg, email) {
   if (cfg && !can(cfg, email, st.team ?? null, action)) return null;
   if (atGate && gateNeeds(cfg, def.gate).length) {
     // a gate with several people waits on those who have not voted yet and can fill a missing role
-    const p = gateProgress(ws, st, def.gate, cfg);
+    const p = gateProgress(ws, st, def.gate, cfg, { records });
     if (p.complete || p.votes.some((v) => v.email === String(email).toLowerCase())) return null;
     const mine = rolesOf(cfg, email, st.team ?? null);
     const role = p.missing.find((r) => mine.has(r));
@@ -55,6 +57,67 @@ export function noRightsWarning(ws) {
 /** The requirements of `aiws board` that wait on `email`, as rows ({ req, title, kept: reason, ... }). */
 export function waitingRows(ws, cfg, email, { otherWorktrees = true } = {}) {
   return buildBoard(ws, { otherWorktrees, only: (rws, st) => waitingOn(rws, st, cfg, email) }).rows;
+}
+
+/** The command that takes the decision a requirement waits for, from the reason `waitingOn` gave. */
+export function decisionCommand(req, kept) {
+  const gate = /^approve\.(design|pr)/.exec(kept)?.[1];
+  return gate ? `aiws approve ${req} ${gate}` : `aiws answer ${req} -m "..."`;
+}
+
+/**
+ * Requirements this machine knows only from remote-tracking branches (`<remote>/aiws/REQ-*`, as of the last
+ * git fetch) that wait on `email`. Their state and approval records are read from the branch itself; the
+ * knowledge branch, which holds the votes of the PR gate, wins over the requirement branch. `known`: the
+ * requirements of this checkout and its worktrees, which the board lists already.
+ */
+export function remoteWaiting(ws, cfg, email, known) {
+  const refs = G.git(ws.root, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes'], { allowFail: true })
+    .stdout.split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const byReq = new Map();
+  for (const ref of refs) {
+    const m = /^[^/]+\/aiws\/(REQ-\d+)(?:-r\d+)?(-knowledge)?$/.exec(ref);
+    if (!m || known.has(m[1])) continue;
+    if (!byReq.has(m[1]) || m[2]) byReq.set(m[1], ref);
+  }
+  const rows = [];
+  for (const [req, ref] of byReq) {
+    const show = (rel) => {
+      const r = G.git(ws.root, ['show', `${ref}:${rel}`], { allowFail: true });
+      return r.status === 0 ? r.stdout : null;
+    };
+    let st;
+    try {
+      st = YAML.parse(show(`aiws/work/${req}/state.yaml`) ?? 'null');
+    } catch {
+      continue;
+    }
+    if (!st) continue;
+    st.history ??= [];
+    const dir = `aiws/work/${req}/approvals`;
+    const names = G.git(ws.root, ['ls-tree', '--name-only', `${ref}:${dir}`], { allowFail: true }).stdout.split('\n').filter(Boolean);
+    const records = [];
+    for (const name of names.filter((n) => n.endsWith('.yaml'))) {
+      try {
+        records.push({ name, ...(YAML.parse(show(`${dir}/${name}`) ?? '') ?? {}) });
+      } catch {
+        // an unreadable record is left out; the gate then waits on one more person than it should
+      }
+    }
+    const kept = waitingOn(ws, st, cfg, email, { records });
+    if (kept) rows.push({ req, kept, title: st.title, ref });
+  }
+  return rows;
+}
+
+/** One line per requirement waiting on `email` that only a remote branch has. */
+export function remoteWaitingLines(ws, cfg, email, { otherWorktrees = true } = {}) {
+  const known = new Set(buildBoard(ws, { otherWorktrees }).rows.map((r) => r.req));
+  return remoteWaiting(ws, cfg, email, known).map(
+    (r) => `  ${r.req}  ${r.kept}  -> ${decisionCommand(r.req, r.kept)}  (on ${r.ref}, as of your last git fetch)`
+  );
 }
 
 const allowedIn = (cfg, email, team) => ACTIONS.filter((a) => can(cfg, email, team, a));
@@ -98,7 +161,9 @@ export function whoamiLines(ws, email = currentEmail(ws.root)) {
     lines.push(`  team ${team}: ${extra.length ? `also ${extra.join(', ')}` : '(nothing more)'}`);
   }
   const rows = waitingRows(ws, cfg, email);
-  lines.push(`waiting on you: ${rows.length ? '' : '(nothing)'}`.trimEnd());
+  const remote = remoteWaitingLines(ws, cfg, email);
+  lines.push(`waiting on you: ${rows.length || remote.length ? '' : '(nothing)'}`.trimEnd());
   for (const r of rows) lines.push(`  ${r.req}  ${r.kept}  -> aiws gate ${r.req}${r.title ? `  (${r.title})` : ''}`);
+  lines.push(...remote);
   return lines;
 }

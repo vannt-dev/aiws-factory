@@ -178,10 +178,12 @@ export function gateNeeds(cfg, gate) {
  * the requirement entered the gate). A round's votes are its approved (at the PR gate: merged) records. A vote
  * written before roles.yaml existed (no role) settles the gate as it always did.
  */
-export function gateProgress(ws, st, gate, cfg) {
+export function gateProgress(ws, st, gate, cfg, { records = null } = {}) {
   const round = st.gate_round?.[gate] ?? 0;
   const needs = gateNeeds(cfg, gate);
-  const votes = listApprovals(ws, st.req_id, gate).filter(
+  // `records`: the approval records of another branch (a requirement known only from the remote)
+  const all = records ? records.filter((a) => a.gate === gate) : listApprovals(ws, st.req_id, gate);
+  const votes = all.filter(
     (a) => (a.round ?? 0) === round && (a.decision === 'approved' || a.decision === 'merged')
   );
   const final = votes.find((v) => v.final_say) ?? null;
