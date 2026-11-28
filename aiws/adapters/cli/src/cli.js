@@ -30,7 +30,7 @@ Setup
                                        knowledge commit), and skips the AI run when nothing changed
 
 Requirement lifecycle
-  aiws new REQ-001 [--worktree PATH] [--profile NAME] [--from-issue N|URL | --from-doc FILE] [--base BRANCH]
+  aiws new REQ-001 [--worktree PATH] [--profile NAME] [--from-issue N|URL | --from-doc FILE] [--base BRANCH] [--team T]
                                        create aiws/work/REQ-001 and branch aiws/REQ-001; its pull request goes
                                        into the current branch, or into base_branch of workflow.yaml when the
                                        current one is a local branch without an upstream (a worktree slot's
@@ -93,6 +93,7 @@ Human-only (refuse to run inside an AI session; confirm interactively or pass --
   aiws abandon REQ-001 -m REASON       drop a requirement that will not be finished: recorded with the reason,
                                        its source lock released, its branch and work kept; nothing runs it again
   aiws unlock                          release a stale source lock
+  aiws assign REQ-001 --team T         move a requirement to another team of aiws/config/roles.yaml
   aiws detect --write [--force]        merge the detected sides and commands into policies.yaml (configuration
                                        people own; no confirmation asked, but refused inside an AI session)
 
@@ -101,6 +102,7 @@ Checks (for CI and debugging)
   aiws check diff-scope --req R [--phase P] [--task T] [--base REV]
   aiws check commit-trailer --req R [--range A..B]
   aiws check approvals --req R
+  aiws check roles                     validate aiws/config/roles.yaml and aiws/config/teams/*.yaml
   aiws check api-contract --req R      lint api-contract.yaml and compare it with the backend's OpenAPI document,
                                        and with its code when commands.api_contract_be is set (as the review does)
   aiws check build                     run every <side>_build and <side>_test command of policies.yaml
@@ -128,6 +130,9 @@ const VALUE_FLAGS = new Set([
   '--from-issue',
   '--from-doc',
   '--port',
+  '--team',
+  '--as',
+  '--email',
 ]);
 
 export function parseArgs(argv) {
@@ -189,6 +194,7 @@ export async function main(argv) {
         fromIssue: flags['from-issue'],
         fromDoc: flags['from-doc'],
         base: flags.base,
+        team: flags.team,
       });
       return 0;
     case 'run':
@@ -238,6 +244,9 @@ export async function main(argv) {
     case 'resume':
       await C.resume(a1, { ...human, budget: flags.budget });
       return 0;
+    case 'assign':
+      await C.assign(a1, { ...human, team: flags.team });
+      return 0;
     case 'abandon':
       await C.abandon(a1, human);
       return 0;
@@ -251,9 +260,10 @@ export async function main(argv) {
       if (a1 === 'diff-scope') C.checkDiffScope(flags);
       else if (a1 === 'commit-trailer') C.checkCommitTrailers(flags);
       else if (a1 === 'approvals') C.checkApprovals(flags);
+      else if (a1 === 'roles') C.checkRolesCmd();
       else if (a1 === 'build') C.checkBuild();
       else if (a1 === 'api-contract') C.checkApiContractCmd(flags);
-      else throw new AiwsError(`Unknown check '${a1}'. Use diff-scope | commit-trailer | approvals | build | api-contract`);
+      else throw new AiwsError(`Unknown check '${a1}'. Use diff-scope | commit-trailer | approvals | roles | build | api-contract`);
       return process.exitCode ?? 0;
     case 'guard': {
       let ws;

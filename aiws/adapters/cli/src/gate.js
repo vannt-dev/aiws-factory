@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AiwsError, readYaml, writeYaml, hashFile, nowIso, pad, run } from './util.js';
+import { loadRolesFromDisk, can, allowed, rolesGranting } from './roles.js';
 
 /** `aiws` subcommands only a human may run (they decide gates). Everything else may be driven by an assistant. */
-export const HUMAN_ONLY_COMMANDS = ['approve', 'reject', 'answer', 'redesign', 'resume', 'unlock'];
+export const HUMAN_ONLY_COMMANDS = ['approve', 'reject', 'answer', 'redesign', 'resume', 'unlock', 'assign'];
 
 /** True when a bash_denylist entry such as "aiws approve" names a human-only command. */
 export function isHumanOnlyEntry(entry) {
@@ -49,6 +50,47 @@ export function currentUser(root) {
   return res.stdout.trim() || process.env.USERNAME || process.env.USER || 'unknown';
 }
 
+/** The email git puts on the next commit (`git var GIT_AUTHOR_IDENT`), lower-case; null when none is set. */
+export function currentEmail(root) {
+  const res = run('git', ['var', 'GIT_AUTHOR_IDENT'], { cwd: root });
+  const m = /<([^>]*)>/.exec(res.stdout ?? '');
+  const email = m?.[1]?.trim().toLowerCase();
+  return email ? email : null;
+}
+
+/**
+ * Refuses `action` when roles.yaml is on and the person (their git email) holds no role allowing it for the
+ * requirement's team. Returns { email, cfg } when roles are on, null when they are off.
+ */
+export function requirePermission(ws, action, { team = null } = {}) {
+  const cfg = loadRolesFromDisk(ws);
+  if (!cfg) return null;
+  const email = currentEmail(ws.root);
+  if (!email) {
+    throw new AiwsError(
+      `'${action}' needs to know who you are (aiws/config/roles.yaml is on) and git has no email for you: ` +
+        'set it with `git config user.email you@company.com` (`aiws whoami` shows your roles).',
+      3
+    );
+  }
+  if (!can(cfg, email, team, action)) {
+    const who = allowed(cfg, action, team);
+    const where = team ? `requirements of team '${team}'` : 'this workspace';
+    throw new AiwsError(
+      `'${email}' may not run '${action}' for ${where}: it needs one of the roles ` +
+        `${rolesGranting(cfg, action).join(', ') || '(none grants it)'}` +
+        `${who.length ? ` (held by ${who.join(', ')})` : ''}. Roles are set in aiws/config/roles.yaml.`,
+      3
+    );
+  }
+  return { email, cfg };
+}
+
+/** The team recorded in a requirement's state.yaml, or null (no state yet, or no team). */
+export function teamOf(ws, req) {
+  return readYaml(path.join(ws.workDir(req), 'state.yaml'))?.team ?? null;
+}
+
 function approvalsDir(ws, req) {
   return path.join(ws.workDir(req), 'approvals');
 }
@@ -74,12 +116,13 @@ export function hashArtifacts(ws, req, artifacts) {
 }
 
 /** Writes approvals/<gate>-NN.yaml (never overwrites). Returns the repo-relative path. */
-export function recordApproval(ws, req, { gate, decision, by, notes, artifacts, extra }) {
+export function recordApproval(ws, req, { gate, decision, by, email, notes, artifacts, extra }) {
   const existing = listApprovals(ws, req, gate);
   const nn = pad(existing.length + 1);
   const file = path.join(approvalsDir(ws, req), `${gate}-${nn}.yaml`);
   if (fs.existsSync(file)) throw new AiwsError(`Approval ${file} already exists`);
   const record = { gate, decision, by, at: nowIso() };
+  if (email) record.email = email;
   if (artifacts) record.artifacts = artifacts;
   if (notes) record.notes = notes;
   if (extra) Object.assign(record, extra);

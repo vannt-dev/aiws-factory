@@ -139,6 +139,7 @@ bash_denylist:
   - "aiws redesign"
   - "aiws resume"
   - "aiws unlock"
+  - "aiws assign"
   - "aiws new"
   - "aiws run"
   - "aiws stop"

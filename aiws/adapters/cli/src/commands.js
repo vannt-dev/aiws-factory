@@ -31,7 +31,8 @@ import {
 import { enterPhase, runReq, runDiscover, changesSince, budgetStatus } from './engine.js';
 import YAML from 'yaml';
 import { detectStacks, reportText } from './stacks.js';
-import { requireHuman, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
+import { loadRolesFromDisk } from './roles.js';
+import { requireHuman, requirePermission, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
 import { buildPrompt } from './prompt.js';
 import { buildTrace, traceMarkdown } from './trace.js';
 import { runStats, statsLine, workspaceStats, statsText, estimateFromHistory, estimateText } from './stats.js';
@@ -242,7 +243,7 @@ function chooseBase(ws, base) {
   return fallback;
 }
 
-export function newReq(req, { worktree, profile, fromIssue, fromDoc, base } = {}) {
+export function newReq(req, { worktree, profile, fromIssue, fromDoc, base, team } = {}) {
   assertReqId(req);
   if (fromIssue !== undefined && fromDoc !== undefined) throw new AiwsError('Use --from-doc or --from-issue, not both.');
   const from = fromIssue !== undefined ? '--from-issue' : fromDoc !== undefined ? '--from-doc' : null;
@@ -251,6 +252,10 @@ export function newReq(req, { worktree, profile, fromIssue, fromDoc, base } = {}
     throw new AiwsError(`${from} writes requirements/, which only a person may do: run it yourself.`, 3);
   }
   let ws = Workspace.open();
+  if (team !== undefined) assertTeam(ws, team);
+  const roles = requirePermission(ws, fromIssue !== undefined ? 'new.from-issue' : fromDoc !== undefined ? 'new.from-doc' : 'new', {
+    team: team ?? null,
+  });
   if (profile) ws.useProfile(String(profile)); // fails here, before any branch exists, when the profile is unknown
   if (!G.isRepo(ws.root) || !G.hasCommits(ws.root)) throw new AiwsError('The workspace must be a git repository with at least one commit.');
   let requirement = findRequirement(ws, req);
@@ -320,6 +325,7 @@ REQ-ID: ${req}
     base_commit: baseCommit,
     ...(Object.keys(subs).length ? { submodules: subs } : {}),
     ...(profile ? { profile: String(profile) } : {}),
+    ...(team !== undefined ? { team: String(team) } : {}),
     phase: null,
     status: 'running',
     history: [],
@@ -335,6 +341,9 @@ REQ-ID: ${req}
   log(
     `${req} created on branch ${branch} (base ${baseBranch} @ ${baseCommit.slice(0, 7)})${profile ? ` on profile ${profile}` : ''}. Next: aiws run ${req}`
   );
+  if (roles && team === undefined && Object.keys(roles.cfg.teams).length) {
+    warn(`${req} belongs to no team: only project-wide roles apply to it (\`aiws assign ${req} --team <team>\` sets one).`);
+  }
   // said now, not at the first run: the run would only stop at its first phase
   for (const p of (ws.workflow.prerequisites ?? []).filter((f) => !fs.existsSync(ws.abs(f)))) {
     warn(`${p} is missing: run \`aiws discover\` before \`aiws run ${req}\`, or the run stops at ${ws.workflow.phases[0].id}.`);
@@ -403,6 +412,7 @@ function installWorktreeCli(wt) {
 export async function run(req, opts) {
   assertReqId(req);
   const ws = Workspace.open();
+  requirePermission(ws, 'run', { team: teamOf(ws, req) });
   ws.warnKitVersion();
   const waiting = opts.wait !== undefined && opts.wait !== false;
   const interval = waitInterval(ws, opts.wait);
@@ -611,6 +621,40 @@ function gateDef(ws, gate) {
   return def;
 }
 
+/** roles.yaml: refuses `action` on `req` (null: no requirement) when the person's roles do not allow it. */
+function guard(req, action) {
+  const ws = Workspace.open();
+  return requirePermission(ws, action, { team: req ? teamOf(ws, req) : null });
+}
+
+/** Refuses a team that roles.yaml (or a team file) does not declare. */
+function assertTeam(ws, team) {
+  const cfg = loadRolesFromDisk(ws);
+  if (!cfg) throw new AiwsError('--team needs aiws/config/roles.yaml (teams are declared there or in aiws/config/teams/).');
+  const known = Object.keys(cfg.teams);
+  if (!known.includes(String(team))) {
+    throw new AiwsError(`unknown team '${team}': known teams are ${known.join(', ') || '(none)'}.`);
+  }
+}
+
+/** `aiws assign REQ --team T`: moves a requirement to another team (human-only, permission `assign`). */
+export async function assign(req, opts = {}) {
+  if (!opts.team || opts.team === true) throw new AiwsError('assign needs the team: --team <team>');
+  await requireHuman('assign', req, opts);
+  guard(req, 'assign');
+  const { ws, st } = openForHuman(req);
+  assertTeam(ws, opts.team);
+  const from = st.team ?? null;
+  const to = String(opts.team);
+  if (from === to) return log(`${req} already belongs to team ${to}.`);
+  const by = currentUser(ws.root);
+  st.team = to;
+  addHistory(st, { phase: st.phase, result: 'team_assigned', by, from, to });
+  saveState(ws, st);
+  G.commit(ws.root, `chore(${req}): team ${from ?? '(none)'} -> ${to}\n\nREQ-ID: ${req}\n`, [ws.workRel(req)], { sign: opts.sign });
+  log(`${req} now belongs to team ${to}.`);
+}
+
 function openForHuman(req) {
   assertReqId(req);
   const ws = Workspace.open();
@@ -625,6 +669,7 @@ function assertAt(st, def) {
 
 export async function approve(req, gate, opts = {}) {
   await requireHuman(`approve ${gate}`, req, opts);
+  if (gate === 'design' || gate === 'pr') guard(req, `approve.${gate}`);
   if (gate === 'design') return approveDesign(req, opts);
   if (gate === 'pr') return approvePr(req, opts);
   throw new AiwsError(`Unknown gate '${gate}'. Use: design | pr`);
@@ -636,7 +681,7 @@ function approveDesign(req, opts) {
   assertAt(st, def);
   const by = currentUser(ws.root);
   const artifacts = hashArtifacts(ws, req, def.artifacts);
-  const file = recordApproval(ws, req, { gate: 'design', decision: 'approved', by, notes: opts.message, artifacts });
+  const file = recordApproval(ws, req, { gate: 'design', decision: 'approved', by, email: currentEmail(ws.root), notes: opts.message, artifacts });
   addHistory(st, { phase: def.id, result: 'approved', by, record: path.basename(file) });
   if (opts.message) {
     // a condition of the approval binds the phases that build on the design, not only the record
@@ -719,7 +764,7 @@ function approvePr(req, opts) {
     if (subMerges[sub]) s.merge = subMerges[sub];
   }
   const by = currentUser(ws.root);
-  const file = recordApproval(ws, req, { gate: 'pr', decision: 'merged', by, notes: opts.message, artifacts: undefined });
+  const file = recordApproval(ws, req, { gate: 'pr', decision: 'merged', by, email: currentEmail(ws.root), notes: opts.message });
   st.code_head = branchHead;
   st.branch = kBranch;
   addHistory(st, {
@@ -819,6 +864,7 @@ function checkoutGitlink(ws, sub) {
 export function stop(req) {
   assertReqId(req);
   const ws = Workspace.open();
+  requirePermission(ws, 'stop', { team: teamOf(ws, req) });
   Lock.requestStop(ws.root, req);
   log(`Stop requested: ${req} stops after its current step. Continue later with \`aiws run ${req}\`.`);
 }
@@ -832,6 +878,7 @@ export async function reject(req, gate, opts = {}) {
     throw new AiwsError(`--from-pr reads the review comments of the pull request: use it with \`aiws reject ${req} pr\`.`);
   if (!opts.message && !opts.fromPr) throw new AiwsError('reject needs feedback: -m "what must change" (at the PR gate also --from-pr)');
   await requireHuman(`reject ${gate}`, req, opts);
+  if (gate === 'design' || gate === 'pr') guard(req, `reject.${gate}`);
   const { ws, st } = openForHuman(req);
   const def = gateDef(ws, gate);
   assertAt(st, def);
@@ -842,7 +889,7 @@ export async function reject(req, gate, opts = {}) {
   const target = gate === 'pr' ? def.on_changes_requested : def.on_reject;
   const decision = gate === 'pr' ? 'changes_requested' : 'rejected';
   const artifacts = gate === 'design' ? hashArtifacts(ws, req, def.artifacts) : undefined;
-  const file = recordApproval(ws, req, { gate, decision, by, notes: feedback, artifacts });
+  const file = recordApproval(ws, req, { gate, decision, by, email: currentEmail(ws.root), notes: feedback, artifacts });
   addFeedback(st, target, `${gate} ${decision} by ${by}`, feedback);
   addHistory(st, { phase: def.id, result: decision, by, record: path.basename(file) });
   enterPhase(ws, st, target);
@@ -857,6 +904,7 @@ export async function reject(req, gate, opts = {}) {
 export async function answer(req, opts = {}) {
   if (!opts.message) throw new AiwsError('answer needs text: -m "..."');
   await requireHuman('answer', req, opts);
+  guard(req, 'answer');
   const { ws, st } = openForHuman(req);
   const by = currentUser(ws.root);
   const def = ws.phaseDef(st.phase);
@@ -883,6 +931,7 @@ export async function answer(req, opts = {}) {
 export async function redesign(req, opts = {}) {
   if (!opts.message) throw new AiwsError('redesign needs the reason: -m "..."');
   await requireHuman('redesign', req, opts);
+  guard(req, 'redesign');
   const { ws, st } = openForHuman(req);
   const def = ws.phaseDef(st.phase);
   if (!(def.type === 'human_gate' && def.gate === 'question'))
@@ -938,6 +987,7 @@ function derivedFromRequirement(ws, st) {
 export async function revise(req, opts = {}) {
   if (!opts.message) throw new AiwsError('revise needs the reason: -m "what changed and why"');
   await requireHuman('revise', req, opts);
+  guard(req, 'revise');
   const { ws, st } = openForHuman(req);
   const file = st.requirement;
   const approved = listApprovals(ws, req, 'design').findLast((a) => a.decision === 'approved');
@@ -1098,6 +1148,7 @@ export async function revise(req, opts = {}) {
 export async function abandon(req, opts = {}) {
   if (!opts.message) throw new AiwsError('abandon needs the reason: -m "..."');
   await requireHuman('abandon', req, opts);
+  guard(req, 'abandon');
   const { ws, st } = openForHuman(req);
   if (st.status === 'done') throw new AiwsError(`${req} is done; there is nothing to abandon.`);
   const by = currentUser(ws.root);
@@ -1115,6 +1166,7 @@ export async function abandon(req, opts = {}) {
 
 export async function resume(req, opts = {}) {
   await requireHuman('resume', req, opts);
+  guard(req, 'resume');
   const { ws, st } = openForHuman(req);
   const by = currentUser(ws.root);
   if (st.status !== 'blocked') {
@@ -1175,6 +1227,7 @@ function raiseBudget(ws, st, value) {
 
 export async function unlock(opts = {}) {
   await requireHuman('unlock', 'UNLOCK', opts);
+  guard(null, 'unlock');
   const ws = Workspace.open();
   const cur = Lock.readLock(ws.root);
   if (!cur) return log('No source lock held.');
@@ -1345,6 +1398,23 @@ export function checkApprovals({ req }) {
     bad.forEach((b) => log(b));
     process.exitCode = 1;
   } else log(`approvals ok (${listApprovals(ws, req, 'design').length} design record(s))`);
+}
+
+/** `aiws check roles`: validates aiws/config/roles.yaml and the team files. */
+export function checkRolesCmd() {
+  const ws = Workspace.open();
+  let cfg;
+  try {
+    cfg = loadRolesFromDisk(ws);
+  } catch (e) {
+    if (!(e instanceof AiwsError)) throw e;
+    log(e.message);
+    process.exitCode = 1;
+    return;
+  }
+  if (!cfg) return log('roles: off (no aiws/config/roles.yaml)');
+  const teams = Object.keys(cfg.teams).length;
+  log(`roles ok (${Object.keys(cfg.roles).length} roles, ${teams} team${teams === 1 ? '' : 's'})`);
 }
 
 /** `aiws check api-contract --req R`: lints the contract and compares it with the backend's OpenAPI document. */

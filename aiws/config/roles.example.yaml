@@ -1,0 +1,39 @@
+# Phân quyền theo vị trí và team. File mẫu: KHÔNG có tác dụng cho tới khi đổi tên thành roles.yaml.
+# Không có roles.yaml = tắt phân quyền, ai chạy lệnh human-only cũng được (như trước).
+#
+# Nhận diện người bằng email git (`git config user.email`; `aiws whoami` in email và vị trí của bạn).
+# CLI từ chối sớm người không đủ quyền; CI (`aiws check approvals`) chặn thật, đọc file này từ nhánh base.
+# Nên khoá file bằng CODEOWNERS, ví dụ trong .github/CODEOWNERS:
+#   aiws/config/roles.yaml          @pm-cua-du-an
+#   aiws/config/teams/team-1.yaml   @techlead-team-1
+# và bật `approvals.require_signed: true` trong policies.yaml nếu team ký commit.
+
+# Vị trí: tên tuỳ đặt. can = lệnh được chạy; inherits = nhận mọi quyền của vị trí khác (và đứng thay vị trí đó ở
+# cổng duyệt); final_say = được duyệt một mình là đủ bằng `aiws approve ... --final -m "lý do"`.
+# Lệnh dùng được trong can: new, new.from-issue, new.from-doc, run, resume, stop, answer, approve.design,
+# approve.pr, reject (cả hai cổng), reject.design, reject.pr, redesign, revise, abandon, unlock, assign.
+roles:
+  developer: { can: [new, run, resume, stop] }
+  tester: { can: [approve.pr] }
+  testlead: { inherits: [tester], can: [approve.design, reject] }
+  brse: { can: [new.from-issue, new.from-doc, answer] }
+  techlead: { inherits: [developer, testlead], can: [approve.design, reject, redesign, revise], final_say: true }
+  owner: { inherits: [techlead, brse], can: [abandon, unlock, assign] }
+  pm: { inherits: [owner], final_say: true }
+
+# Người giữ vị trí cho MỌI requirement (email, nhiều người một vị trí được).
+members:
+  pm: [pm@cong-ty.vn]
+  brse: [brse@cong-ty.vn]
+
+# Team: khai ở đây hoặc mỗi team một file aiws/config/teams/<tên-team>.yaml (xem teams/team-1.example.yaml).
+# Vị trí khai trong team chỉ áp dụng cho requirement của team đó (`aiws new REQ-001 --team team-1`).
+# teams:
+#   team-1:
+#     techlead: [techlead1@cong-ty.vn]
+#     developer: [dev1@cong-ty.vn, dev2@cong-ty.vn]
+
+# Vị trí phải duyệt ở mỗi cổng, mỗi vị trí một người khác nhau. Bỏ trống = một người có quyền approve là đủ.
+gates:
+  design: { needs: [techlead, testlead] } # test spec được duyệt cùng design
+  pr: { needs: [techlead, tester] }

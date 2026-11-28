@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeWorkspace, aiws, ok, state, git, writeFile } from './helpers.js';
+import { as, withTeams } from './roles-helpers.js';
+
+/** A team-1 requirement waiting at the design gate (design needs techlead + testlead). */
+function atDesignGate() {
+  const root = makeWorkspace({ discover: true });
+  withTeams(root);
+  ok(root, ['new', 'REQ-001', '--team', 'team-1'], as('dung@cty.vn'));
+  ok(root, ['run', 'REQ-001'], as('dung@cty.vn'));
+  assert.equal(state(root).phase, 'design_approval');
+  return root;
+}
+
+const approve = (root, email, ...extra) => aiws(root, ['approve', 'REQ-001', 'design', '--yes', ...extra], as(email));
+
+test('one vote is not enough: the gate waits for the missing role and only the vote file is committed', () => {
+  const root = atDesignGate();
+  const r = approve(root, 'binh@cty.vn');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /waiting for: testlead \(ha@cty\.vn\)/);
+  assert.equal(state(root).phase, 'design_approval');
+  assert.deepEqual(git(root, ['show', '--name-only', '--format=', 'HEAD']).split('\n'), [
+    'aiws/work/REQ-001/approvals/design-r1-binh-cty-vn.yaml',
+  ]);
+  assert.match(aiws(root, ['status', 'REQ-001']).out, /waiting for: testlead/);
+  const second = approve(root, 'ha@cty.vn');
+  assert.equal(second.status, 0, second.out);
+  const st = state(root);
+  assert.notEqual(st.phase, 'design_approval');
+  const h = st.history.filter((e) => e.result === 'approved');
+  assert.equal(h.length, 1);
+  assert.deepEqual(h[0].voters, ['binh@cty.vn', 'ha@cty.vn']);
+});
+
+test('the same person may not vote twice in a round', () => {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('binh@cty.vn'));
+  const r = approve(root, 'binh@cty.vn');
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /binh@cty\.vn already approved this round/);
+});
+
+test('--as picks the slot; one person fills one slot; an unneeded role is refused', () => {
+  const root = atDesignGate();
+  // binh (techlead, inherits testlead) takes the testlead slot; the techlead slot stays open
+  ok(root, ['approve', 'REQ-001', 'design', '--yes', '--as', 'testlead'], as('binh@cty.vn'));
+  let r = approve(root, 'ha@cty.vn');
+  assert.equal(r.status, 3, r.out);
+  assert.match(r.out, /holds none of the roles still missing here: techlead \(held by .*binh@cty\.vn/);
+  r = approve(root, 'an@cty.vn', '--as', 'qa');
+  assert.match(r.out, /'qa' is not needed at this gate \(needs: techlead, testlead\)/);
+  r = approve(root, 'an@cty.vn', '--as', 'testlead');
+  assert.match(r.out, /'testlead' was already approved this round by binh@cty\.vn/);
+  r = approve(root, 'an@cty.vn');
+  assert.equal(r.status, 0, r.out);
+  assert.notEqual(state(root).phase, 'design_approval');
+});
+
+test('--final: a final say holder settles the gate alone with a reason; without it, it is an ordinary vote', () => {
+  const root = atDesignGate();
+  let r = approve(root, 'an@cty.vn', '--final');
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /--final needs the reason: -m/);
+  r = approve(root, 'ha@cty.vn', '--final', '-m', 'urgent');
+  assert.equal(r.status, 3, r.out);
+  assert.match(r.out, /no role with the final say/);
+  r = approve(root, 'an@cty.vn', '--final', '-m', 'urgent fix for the client');
+  assert.equal(r.status, 0, r.out);
+  assert.notEqual(state(root).phase, 'design_approval');
+  const rec = git(root, ['show', 'HEAD:aiws/work/REQ-001/approvals/design-r1-an-cty-vn.yaml']);
+  assert.match(rec, /final_say: true/);
+  assert.match(rec, /notes: urgent fix for the client/);
+});
+
+test('a team techlead holds the final say only for the team', () => {
+  const root = atDesignGate();
+  ok(root, ['assign', 'REQ-001', '--team', 'team-2', '--yes'], as('o@cty.vn'));
+  const r = approve(root, 'binh@cty.vn', '--final', '-m', 'x');
+  assert.equal(r.status, 3, r.out);
+});
+
+test('a rejection ends the round: earlier votes do not count in the next one', () => {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('binh@cty.vn'));
+  ok(root, ['reject', 'REQ-001', 'design', '--yes', '-m', 'split the endpoint'], as('ha@cty.vn'));
+  ok(root, ['run', 'REQ-001'], as('dung@cty.vn'));
+  assert.equal(state(root).phase, 'design_approval');
+  assert.equal(state(root).gate_round.design, 2);
+  const r = approve(root, 'ha@cty.vn');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /waiting for: techlead/);
+  assert.equal(state(root).phase, 'design_approval');
+});
+
+test('running again at the gate does not start a new round', () => {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('binh@cty.vn'));
+  ok(root, ['run', 'REQ-001'], as('dung@cty.vn'));
+  assert.equal(state(root).gate_round.design, 1);
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('ha@cty.vn'));
+  assert.notEqual(state(root).phase, 'design_approval');
+});
+
+test('a design changed after one vote invalidates the gate: the run sends it back for both votes', () => {
+  const root = atDesignGate();
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('binh@cty.vn'));
+  ok(root, ['approve', 'REQ-001', 'design', '--yes'], as('ha@cty.vn'));
+  writeFile(root, 'aiws/work/REQ-001/02-design.md', 'changed after approval\n');
+  git(root, ['commit', '-qam', 'edit design']);
+  ok(root, ['run', 'REQ-001'], as('dung@cty.vn'));
+  const st = state(root);
+  assert.equal(st.phase, 'design_approval');
+  assert.ok(st.history.some((h) => h.result === 'approval_invalidated'));
+});
+
+test('a requirement approved before roles.yaml existed keeps its approval', () => {
+  const root = makeWorkspace({ discover: true });
+  ok(root, ['new', 'REQ-001']);
+  ok(root, ['run', 'REQ-001']);
+  ok(root, ['approve', 'REQ-001', 'design', '--yes']);
+  const phase = state(root).phase;
+  withTeams(root);
+  ok(root, ['status', 'REQ-001'], as('an@cty.vn'));
+  ok(root, ['check', 'approvals', '--req', 'REQ-001'], as('an@cty.vn'));
+  assert.equal(state(root).phase, phase);
+});
