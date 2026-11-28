@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-29
+
+- Roles and teams (off until `aiws/config/roles.yaml` exists; without it anyone may run the human-only
+  commands, as before). `roles.yaml` names the roles (owner, techlead, testlead, tester, developer, BrSE or any
+  other), the commands each may run (`can`), the lower roles it inherits (`inherits`) and who has the final say
+  (`final_say`); `members` lists the people of each role, and `gates.design.needs` / `gates.pr.needs` the roles
+  that must approve each gate. A large project splits people into teams, one file each in
+  `aiws/config/teams/<team>.yaml` with names you choose; `aiws new REQ-001 --team T` and `aiws assign REQ-001
+  --team T` put a requirement in a team. `aiws check roles` validates the files. See section 3a of the README.
+- `aiws join --email E` is a new member's first command: it sets the git email of the repository and records
+  that you joined. Until then every command that changes something is refused, with that hint. `aiws whoami`
+  shows your email, your roles (project-wide and per team) and what waits on you; `aiws board --mine` lists
+  only those requirements, also the ones that exist only on the remote. `join` and `assign` are human-only.
+- A gate can need several people: one vote per role in `needs`, counted per round, so a rejection starts a new
+  round and old votes no longer count. `aiws approve ... --as ROLE` picks the role a vote counts for, and a
+  holder of `final_say` settles a gate alone with `--final -m REASON`.
+- With roles on and a remote, everything that waits for a person goes through it: `aiws run` pulls first and
+  pushes at every stop that waits for a person (a gate, a question, a block); `approve`, `reject`, `answer` and
+  `redesign` pull before they act and push after. The developer only runs `aiws run` again to go on.
+- `aiws check approvals --req R` on CI reads the roles from the branch the pull request goes into (`--base`,
+  else `GITHUB_BASE_REF` or `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`), never from the pull request's own
+  `state.yaml`; it fails when that branch cannot be read. It checks that each vote's commit author is the
+  person in the vote, that the person held the role or the final say for the requirement's team, that votes
+  are only added (never edited or removed), that a team change was made by someone allowed to assign, and that
+  a gate the requirement passed has every vote it needs. `.github/workflows/aiws-gates.yml` of this repository
+  now runs `aiws check roles` and passes `--base origin/$BASE_REF`: a project that copied it earlier copies it
+  again. Workspaces made before this release get `roles.example.yaml` and `teams/team-1.example.yaml` with
+  `aiws upgrade`.
+
 ## [0.17.0] - 2026-11-24
 
 - `aiws drift [REQ...]`: for each finished requirement (all of them when none is named), one read-only agent
@@ -605,7 +634,11 @@ workspace (a Java backend, a JavaScript frontend and a PHP legacy system).
 - Landing page on GitHub Pages, MIT license, contribution guidelines, code of conduct,
   security policy, CI on Windows, Linux and macOS, Dependabot, issue and PR templates.
 
-[Unreleased]: https://github.com/vannt-dev/aiws-factory/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/vannt-dev/aiws-factory/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.15.1...v0.16.0
+[0.15.1]: https://github.com/vannt-dev/aiws-factory/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.12.0...v0.13.0
