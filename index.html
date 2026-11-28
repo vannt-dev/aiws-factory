@@ -226,6 +226,7 @@
       <a class="sec" href="#workflow" data-i18n="nav.workflow">Workflow</a>
       <a class="sec" href="#architecture" data-i18n="nav.arch">Architecture</a>
       <a class="sec" href="#enforcement" data-i18n="nav.enf">Enforcement</a>
+      <a class="sec" href="#roles" data-i18n="nav.roles">Roles</a>
       <a class="sec" href="#standards" data-i18n="nav.std">Standards</a>
       <a class="sec" href="#start" data-i18n="nav.start">Get started</a>
       <a href="https://github.com/vannt-dev/aiws-factory">GitHub ↗</a>
@@ -394,6 +395,36 @@
         <div class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M8.3 7.2 15.7 11M8.3 16.8l7.4-3.8"/></svg></div>
         <span class="tag">04</span><h3>Git + diff-scope</h3>
         <p data-i18n="en.4">After every run, any file changed outside the scope is reverted and the run fails, however it was written.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="roles">
+  <div class="wrap">
+    <p class="kicker" data-i18n="nav.roles">Roles</p>
+    <h2 data-i18n="ro.h2">Roles and teams: each person does their own part</h2>
+    <p class="sub" data-i18n="ro.sub">One optional file, <code>aiws/config/roles.yaml</code> (and one file per team if you like), says who holds which role and what each role may run. Without it, nothing changes.</p>
+    <div class="grid g4">
+      <div class="card feature">
+        <div class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.5A5 5 0 0 1 21 19"/></svg></div>
+        <span class="tag">01</span><h3 data-i18n="ro.1.h">Roles you name</h3>
+        <p data-i18n="ro.1">Owner, techlead, testlead, tester, developer, BrSE or any other name. Each role lists the commands it may run and can inherit a lower role. A PM, or the techlead of a team, can have the final say.</p>
+      </div>
+      <div class="card feature">
+        <div class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/></svg></div>
+        <span class="tag">02</span><h3 data-i18n="ro.2.h">Join first</h3>
+        <p data-i18n="ro.2">A new member runs <code>aiws join --email</code> once. Until then every command that changes something is refused. <code>aiws whoami</code> and <code>aiws board --mine</code> show your roles and what waits on you.</p>
+      </div>
+      <div class="card feature">
+        <div class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/><path d="m9 13 3-3 3 3M12 10v7"/></svg></div>
+        <span class="tag">03</span><h3 data-i18n="ro.3.h">Several people, several machines</h3>
+        <p data-i18n="ro.3"><code>needs: [techlead, testlead]</code> asks one person per role at a gate. Every approval, answer and question goes through the remote, and the next <code>aiws run</code> pulls it and goes on.</p>
+      </div>
+      <div class="card feature">
+        <div class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 7 2 2 4-4M3 17l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg></div>
+        <span class="tag">04</span><h3 data-i18n="ro.4.h">Checked on CI</h3>
+        <p data-i18n="ro.4"><code>aiws check approvals</code> reads the roles of the base branch, so a pull request cannot give itself a role, skip a gate or edit an old vote.</p>
       </div>
     </div>
   </div>
@@ -609,6 +640,17 @@ AIWS-Run: run-0005</pre>
       'en.2': 'Mỗi lần chạy headless chỉ cấp đúng tool cần. Lệnh shell được suy ra từ lệnh build/test của dự án. Không nạp plugin, skill hay MCP server của riêng bạn, nên mỗi lượt nhẹ hơn khoảng 20k token.',
       'en.3': 'PreToolUse chặn ghi ngoài phạm vi phase, chặn đọc bí mật, chặn AI tự <code>approve</code>, kể cả lệnh lồng.',
       'en.4': 'Sau mỗi lần chạy, mọi file bị sửa ngoài phạm vi đều bị revert và lần chạy bị đánh fail, dù được ghi bằng cách nào.',
+      'nav.roles': 'Phân quyền',
+      'ro.h2': 'Phân quyền và team: mỗi người làm đúng phần của mình',
+      'ro.sub': 'Một file tùy chọn, <code>aiws/config/roles.yaml</code> (và mỗi team một file nếu muốn), ghi ai giữ vị trí nào và mỗi vị trí được chạy lệnh gì. Không có file thì mọi thứ như cũ.',
+      'ro.1.h': 'Vị trí do bạn đặt tên',
+      'ro.1': 'Owner, techlead, testlead, tester, developer, BrSE hay tên nào cũng được. Mỗi vị trí ghi các lệnh được chạy và có thể kế thừa vị trí thấp hơn. PM, hoặc techlead của một team, có thể có quyền quyết định cuối.',
+      'ro.2.h': 'Join trước đã',
+      'ro.2': 'Người mới chạy <code>aiws join --email</code> một lần. Trước đó mọi lệnh làm thay đổi repo đều bị từ chối. <code>aiws whoami</code> và <code>aiws board --mine</code> cho biết bạn giữ vị trí gì và việc nào đang chờ bạn.',
+      'ro.3.h': 'Nhiều người, nhiều máy',
+      'ro.3': '<code>needs: [techlead, testlead]</code> yêu cầu mỗi vị trí một người duyệt ở cổng. Mọi lần duyệt, trả lời và câu hỏi đều đi qua remote; lần <code>aiws run</code> sau tự pull về và chạy tiếp.',
+      'ro.4.h': 'Kiểm trên CI',
+      'ro.4': '<code>aiws check approvals</code> đọc phân quyền của nhánh base, nên pull request không thể tự cấp quyền, bỏ qua cổng duyệt hay sửa phiếu cũ.',
       'la.k': 'Đa ngôn ngữ', 'la.h2': 'FE, BE, legacy viết bằng gì cũng được',
       'la.sub': 'Orchestrator không giả định stack. <code>aiws detect</code> nhận diện từng thư mục <code>source-*</code> và đề xuất lệnh build/test; thêm bao nhiêu side cũng được (fe, be, mobile, worker...).',
       'la.1': '<b>Tự nhận diện stack</b>: Maven, Gradle, .NET, npm/pnpm/yarn, Python, Go, PHP, Ruby, Rust, Dart/Flutter.',
@@ -716,6 +758,17 @@ AIWS-Run: run-0005</pre>
       'en.2': 'ヘッドレス実行ごとに必要なツールだけを付与し、シェルの許可はプロジェクト自身のビルド・テストコマンドから導出します。 あなた自身のプラグイン、スキル、MCP サーバーは読み込まないため、各ターンが約 2 万トークン軽くなります。',
       'en.3': 'PreToolUse フックが、範囲外の書き込み、秘密情報の読み取り、AI による自己 <code>approve</code> を、ネストしたシェルも含めてブロックします。',
       'en.4': '毎回の実行後、範囲外で変更されたファイルは書き込み方法に関係なく元に戻され、その実行は失敗扱いになります。',
+      'nav.roles': 'ロール',
+      'ro.h2': 'ロールとチーム：一人ひとりが自分の担当だけを行う',
+      'ro.sub': '任意のファイル <code>aiws/config/roles.yaml</code>（必要ならチームごとに 1 ファイル）で、誰がどのロールを持ち、各ロールがどのコマンドを実行できるかを定めます。ファイルがなければ何も変わりません。',
+      'ro.1.h': '名前を決めるのはあなた',
+      'ro.1': 'Owner、techlead、testlead、tester、developer、BrSE など、どんな名前でも使えます。各ロールは実行できるコマンドを列挙し、下位のロールを継承できます。PM やチームの techlead に最終決定権を持たせることもできます。',
+      'ro.2.h': 'まず参加する',
+      'ro.2': '新しいメンバーは <code>aiws join --email</code> を一度実行します。それまでは、何かを変更するコマンドはすべて拒否されます。<code>aiws whoami</code> と <code>aiws board --mine</code> で、自分のロールと自分を待っている作業がわかります。',
+      'ro.3.h': '複数の人、複数のマシン',
+      'ro.3': '<code>needs: [techlead, testlead]</code> で、ゲートごとにロールごと 1 人の承認を求めます。承認、回答、質問はすべてリモートを経由し、次の <code>aiws run</code> がそれを取り込んで先へ進みます。',
+      'ro.4.h': 'CI で検証',
+      'ro.4': '<code>aiws check approvals</code> はベースブランチのロールを読むため、プルリクエストが自分にロールを与えたり、ゲートを飛ばしたり、過去の承認を書き換えたりすることはできません。',
       'la.k': 'あらゆる言語', 'la.h2': 'フロントエンド、バックエンド、レガシーのどのスタックにも対応',
       'la.sub': 'オーケストレーターは特定のスタックを前提としません。<code>aiws detect</code> が各 <code>source-*</code> フォルダを調べてビルド・テストコマンドを提案します。サイドはいくつでも追加できます（fe、be、mobile、worker など）。',
       'la.1': '<b>スタック自動検出</b>：Maven、Gradle、.NET、npm/pnpm/yarn、Python、Go、PHP、Ruby、Rust、Dart/Flutter。',
@@ -823,6 +876,17 @@ AIWS-Run: run-0005</pre>
       'en.2': '每次无头运行只授予所需的工具；shell 权限由项目自身的构建和测试命令推导而来。 不加载你自己的插件、技能或 MCP 服务器，每一轮因此少约 2 万个 token。',
       'en.3': 'PreToolUse 钩子会拦截越界写入、读取机密以及 AI 自行 <code>approve</code> 的任何尝试，包括嵌套的 shell。',
       'en.4': '每次运行后，无论以何种方式写入，范围外被修改的文件都会被还原，本次运行判定为失败。',
+      'nav.roles': '角色',
+      'ro.h2': '角色与团队：每个人只做自己那部分',
+      'ro.sub': '一个可选文件 <code>aiws/config/roles.yaml</code>（如有需要，每个团队一个文件）规定谁担任哪个角色、每个角色可以运行哪些命令。没有这个文件，一切照旧。',
+      'ro.1.h': '角色名称由你定',
+      'ro.1': 'Owner、techlead、testlead、tester、developer、BrSE 或任何其他名称都可以。每个角色列出可运行的命令，并可继承较低的角色。PM 或某个团队的 techlead 可以拥有最终决定权。',
+      'ro.2.h': '先加入',
+      'ro.2': '新成员先运行一次 <code>aiws join --email</code>。在此之前，任何会修改内容的命令都会被拒绝。<code>aiws whoami</code> 和 <code>aiws board --mine</code> 显示你的角色以及等待你处理的工作。',
+      'ro.3.h': '多人、多台机器',
+      'ro.3': '<code>needs: [techlead, testlead]</code> 要求每道关卡的每个角色各由一人审批。所有审批、回答和问题都经由远程仓库传递，下一次 <code>aiws run</code> 会先拉取再继续。',
+      'ro.4.h': '在 CI 上检查',
+      'ro.4': '<code>aiws check approvals</code> 读取基础分支上的角色配置，因此拉取请求无法给自己授予角色、跳过关卡或修改旧的审批。',
       'la.k': '任意语言', 'la.h2': '前端、后端和遗留系统，任何技术栈均可',
       'la.sub': '编排器不预设任何技术栈。<code>aiws detect</code> 会检查每个 <code>source-*</code> 目录并建议构建和测试命令；可以按需添加任意多个 side（fe、be、mobile、worker 等）。',
       'la.1': '<b>自动识别技术栈</b>：Maven、Gradle、.NET、npm/pnpm/yarn、Python、Go、PHP、Ruby、Rust、Dart/Flutter。',
@@ -930,6 +994,17 @@ AIWS-Run: run-0005</pre>
       'en.2': '헤드리스 실행마다 필요한 도구만 부여하며, 셸 권한은 프로젝트 자체의 빌드·테스트 명령에서 도출됩니다. 사용자 자신의 플러그인, 스킬, MCP 서버는 불러오지 않아 턴마다 약 2만 토큰이 줄어듭니다.',
       'en.3': 'PreToolUse 훅이 범위 밖 쓰기, 비밀 정보 읽기, AI의 자기 <code>approve</code> 시도를 중첩 셸까지 포함해 차단합니다.',
       'en.4': '매 실행 후 범위 밖에서 변경된 파일은 어떤 방식으로 쓰였든 되돌려지고, 해당 실행은 실패로 처리됩니다.',
+      'nav.roles': '역할',
+      'ro.h2': '역할과 팀: 각자 자기 몫만 합니다',
+      'ro.sub': '선택 파일 하나, <code>aiws/config/roles.yaml</code>(원하면 팀마다 파일 하나)에 누가 어떤 역할을 맡고 각 역할이 어떤 명령을 실행할 수 있는지 적습니다. 파일이 없으면 아무것도 바뀌지 않습니다.',
+      'ro.1.h': '역할 이름은 직접 정합니다',
+      'ro.1': 'Owner, techlead, testlead, tester, developer, BrSE 등 어떤 이름이든 됩니다. 각 역할은 실행할 수 있는 명령을 나열하고 하위 역할을 상속할 수 있습니다. PM이나 팀의 techlead에게 최종 결정권을 줄 수 있습니다.',
+      'ro.2.h': '먼저 참여하기',
+      'ro.2': '새 멤버는 <code>aiws join --email</code>을 한 번 실행합니다. 그 전에는 무언가를 바꾸는 명령이 모두 거부됩니다. <code>aiws whoami</code>와 <code>aiws board --mine</code>으로 내 역할과 나를 기다리는 일을 볼 수 있습니다.',
+      'ro.3.h': '여러 사람, 여러 대의 컴퓨터',
+      'ro.3': '<code>needs: [techlead, testlead]</code>는 게이트마다 역할별로 한 사람씩 승인을 요구합니다. 모든 승인, 답변, 질문은 원격 저장소를 거치고, 다음 <code>aiws run</code>이 이를 가져와 이어서 진행합니다.',
+      'ro.4.h': 'CI에서 검사',
+      'ro.4': '<code>aiws check approvals</code>는 베이스 브랜치의 역할을 읽으므로, 풀 리퀘스트가 스스로 역할을 부여하거나 게이트를 건너뛰거나 지난 승인을 고칠 수 없습니다.',
       'la.k': '모든 언어', 'la.h2': '프론트엔드, 백엔드, 레거시 모두 어떤 스택이든 가능',
       'la.sub': '오케스트레이터는 특정 스택을 가정하지 않습니다. <code>aiws detect</code>가 각 <code>source-*</code> 폴더를 살펴 빌드·테스트 명령을 제안하며, side는 필요한 만큼 추가할 수 있습니다(fe, be, mobile, worker 등).',
       'la.1': '<b>스택 자동 감지</b>: Maven, Gradle, .NET, npm/pnpm/yarn, Python, Go, PHP, Ruby, Rust, Dart/Flutter.',
