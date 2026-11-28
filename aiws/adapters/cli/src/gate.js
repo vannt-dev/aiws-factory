@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AiwsError, readYaml, writeYaml, hashFile, nowIso, pad, run } from './util.js';
-import { loadRolesFromDisk, can, allowed, rolesGranting } from './roles.js';
+import { loadRolesFromDisk, can, allowed, rolesGranting, holders } from './roles.js';
 
 /** `aiws` subcommands only a human may run (they decide gates). Everything else may be driven by an assistant. */
 export const HUMAN_ONLY_COMMANDS = ['approve', 'reject', 'answer', 'redesign', 'resume', 'unlock', 'assign'];
@@ -100,9 +100,10 @@ export function listApprovals(ws, req, gate) {
   if (!fs.existsSync(dir)) return [];
   return fs
     .readdirSync(dir)
-    .filter((f) => new RegExp(`^${gate}-\\d+\\.yaml$`).test(f))
-    .sort()
-    .map((f) => ({ file: path.join(dir, f), name: f, ...readYaml(path.join(dir, f)) }));
+    .filter((f) => new RegExp(`^${gate}-(\\d+|r\\d+-[a-z0-9-]+)\\.yaml$`).test(f))
+    .map((f) => ({ file: path.join(dir, f), name: f, ...readYaml(path.join(dir, f)) }))
+    // by time: per-person names (design-r2-ha-cty-vn.yaml) do not sort in the order they were written
+    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')) || a.name.localeCompare(b.name));
 }
 
 export function hashArtifacts(ws, req, artifacts) {
@@ -115,26 +116,113 @@ export function hashArtifacts(ws, req, artifacts) {
   return out;
 }
 
-/** Writes approvals/<gate>-NN.yaml (never overwrites). Returns the repo-relative path. */
-export function recordApproval(ws, req, { gate, decision, by, email, notes, artifacts, extra }) {
-  const existing = listApprovals(ws, req, gate);
-  const nn = pad(existing.length + 1);
-  const file = path.join(approvalsDir(ws, req), `${gate}-${nn}.yaml`);
+/**
+ * Writes an approval record (never overwrites) and returns its repo-relative path. With a `round` (a gate that
+ * needs several roles) the file is <gate>-r<round>-<email>.yaml (plus -<decision> for a rejection), so two
+ * machines never pick the same name; otherwise <gate>-NN.yaml.
+ */
+export function recordApproval(ws, req, { gate, decision, by, email, role, round, finalSay, notes, artifacts, extra }) {
+  const vote = round !== undefined && email;
+  const suffix = decision === 'approved' || decision === 'merged' ? '' : `-${decision.replace(/_/g, '-')}`;
+  const base = vote
+    ? `${gate}-r${round}-${email.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}${suffix}`
+    : `${gate}-${pad(listApprovals(ws, req, gate).length + 1)}`;
+  const file = path.join(approvalsDir(ws, req), `${base}.yaml`);
   if (fs.existsSync(file)) throw new AiwsError(`Approval ${file} already exists`);
   const record = { gate, decision, by, at: nowIso() };
   if (email) record.email = email;
+  if (round !== undefined) record.round = round;
+  if (role) record.role = role;
+  if (finalSay) record.final_say = true;
   if (artifacts) record.artifacts = artifacts;
   if (notes) record.notes = notes;
   if (extra) Object.assign(record, extra);
   writeYaml(file, record);
-  return ws.workRel(req, `approvals/${gate}-${nn}.yaml`);
+  return ws.workRel(req, `approvals/${base}.yaml`);
+}
+
+/** The roles a gate needs (roles.yaml -> gates.<gate>.needs); empty when one approver is enough. */
+export function gateNeeds(cfg, gate) {
+  return cfg?.gates?.[gate]?.needs ?? [];
 }
 
 /**
- * Checks that the latest design approval is 'approved' and that the approved artifacts are unchanged.
- * Returns {valid, reason}.
+ * Where a gate that needs several roles stands in its current round (`state.yaml -> gate_round` counts the times
+ * the requirement entered the gate). A round's votes are its approved (at the PR gate: merged) records. A vote
+ * written before roles.yaml existed (no role) settles the gate as it always did.
  */
-export function designApprovalStatus(ws, req, artifacts) {
+export function gateProgress(ws, st, gate, cfg) {
+  const round = st.gate_round?.[gate] ?? 0;
+  const needs = gateNeeds(cfg, gate);
+  const votes = listApprovals(ws, st.req_id, gate).filter(
+    (a) => (a.round ?? 0) === round && (a.decision === 'approved' || a.decision === 'merged')
+  );
+  const final = votes.find((v) => v.final_say) ?? null;
+  // an old-style vote stands for a gate already passed; at the gate itself only votes of this feature count
+  // (a requirement waiting at the gate when roles.yaml was added keeps its round-0 records of earlier rounds)
+  const atGate = st.status === 'waiting_human' && ws.workflow.phases.find((p) => p.id === st.phase)?.gate === gate;
+  const legacy = atGate ? null : (votes.find((v) => !v.role && !v.final_say) ?? null);
+  const covered = new Set(votes.map((v) => v.role).filter(Boolean));
+  const missing = needs.filter((r) => !covered.has(r));
+  const complete = Boolean(final || legacy) || (needs.length > 0 && missing.length === 0);
+  return { round, needs, votes, missing: complete ? [] : missing, final, legacy, complete };
+}
+
+/**
+ * Who can still fill each missing role of a gate: the people listed under the role, or, when they all voted
+ * already, those who stand for it through inheritance. "testlead (ha@cty.vn), tester (lan@cty.vn)".
+ */
+export function missingRoles(ws, st, gate, cfg, p = gateProgress(ws, st, gate, cfg)) {
+  const voted = new Set(p.votes.map((v) => v.email));
+  const team = st.team ?? null;
+  return p.missing
+    .map((r) => {
+      let who = holders(cfg, r, team, { direct: true }).filter((e) => !voted.has(e));
+      if (!who.length) who = holders(cfg, r, team).filter((e) => !voted.has(e));
+      return `${r} (${who.length ? who.join(', ') : 'nobody holds it'})`;
+    })
+    .join(', ');
+}
+
+/** "waiting for: testlead (ha@cty.vn)" while a gate still needs roles, else null. */
+export function waitingFor(ws, st, gate, cfg) {
+  if (!gateNeeds(cfg, gate).length) return null;
+  const p = gateProgress(ws, st, gate, cfg);
+  return p.complete ? null : `waiting for: ${missingRoles(ws, st, gate, cfg, p)}`;
+}
+
+/** "waiting for: ..." for a requirement at a gate that still needs roles; null otherwise (or roles.yaml broken). */
+export function gateWaiting(ws, st) {
+  if (st.status !== 'waiting_human') return null;
+  const gate = ws.workflow.phases.find((p) => p.id === st.phase)?.gate;
+  if (gate !== 'design' && gate !== 'pr') return null;
+  try {
+    return waitingFor(ws, st, gate, loadRolesFromDisk(ws));
+  } catch {
+    return null; // a broken roles.yaml is reported by the commands that need it, not by a status line
+  }
+}
+
+/**
+ * Checks that the design approval stands: the latest design decision is 'approved' and the approved artifacts
+ * are unchanged. At a gate that needs several roles (`cfg` given): every role has a vote in the current round
+ * and every vote approved the current artifacts. Returns {valid, reason}.
+ */
+export function designApprovalStatus(ws, req, artifacts, { st, cfg } = {}) {
+  if (st && gateNeeds(cfg, 'design').length) {
+    const p = gateProgress(ws, st, 'design', cfg);
+    if (!p.complete) return { valid: false, reason: `design approval is not complete (missing: ${p.missing.join(', ')})` };
+    if (!p.legacy) {
+      for (const v of p.votes) {
+        for (const a of artifacts ?? []) {
+          const abs = path.join(ws.workDir(req), a);
+          const now = fs.existsSync(abs) ? hashFile(abs) : null;
+          if (now !== v.artifacts?.[a]) return { valid: false, reason: `${a} changed after approval ${v.name}` };
+        }
+      }
+      return { valid: true, approval: p.votes.at(-1) };
+    }
+  }
   const list = listApprovals(ws, req, 'design');
   const last = list.at(-1);
   if (!last) return { valid: false, reason: 'design has not been approved' };

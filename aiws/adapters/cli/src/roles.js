@@ -189,10 +189,13 @@ export function rolesGranting(cfg, action) {
   return Object.keys(cfg.roles).filter((r) => cfg.roles[r].can.has(action) || (gateReject && cfg.roles[r].can.has('reject')));
 }
 
-/** Every email that holds or can stand for `role` on a requirement of `team`. */
-export function holders(cfg, role, team) {
+/**
+ * Every email that holds or can stand for `role` on a requirement of `team`; with `direct`, only those the
+ * configuration lists under that role (not through inheritance).
+ */
+export function holders(cfg, role, team, { direct = false } = {}) {
   const emails = new Set([...Object.values(cfg.members).flat(), ...Object.values((team && cfg.teams[team]) || {}).flat()]);
-  return [...emails].filter((e) => rolesOf(cfg, e, team).has(role));
+  return [...emails].filter((e) => (direct ? directRoles(cfg, e, team) : rolesOf(cfg, e, team)).has(role));
 }
 
 /** Every email that may run `action` on a requirement of `team`. */

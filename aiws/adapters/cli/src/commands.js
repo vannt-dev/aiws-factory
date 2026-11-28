@@ -31,7 +31,8 @@ import {
 import { enterPhase, runReq, runDiscover, changesSince, budgetStatus } from './engine.js';
 import YAML from 'yaml';
 import { detectStacks, reportText } from './stacks.js';
-import { loadRolesFromDisk } from './roles.js';
+import { loadRolesFromDisk, rolesOf, hasFinalSay } from './roles.js';
+import { gateNeeds, gateProgress, waitingFor, missingRoles, gateWaiting } from './gate.js';
 import { requireHuman, requirePermission, currentEmail, teamOf, inAiSession, currentUser, recordApproval, hashArtifacts, listApprovals, designApprovalStatus } from './gate.js';
 import { buildPrompt } from './prompt.js';
 import { buildTrace, traceMarkdown } from './trace.js';
@@ -547,6 +548,8 @@ export function status(req) {
     const revised = st.revision ? st.history.findLast((h) => h.result === 'revised') : null;
     if (revised) log(`  revision: ${st.revision} (opened by ${revised.by} at ${revised.at}: ${revised.reason}; record ${revised.record})`);
     if (st.reason) log(`  reason: ${st.reason}`);
+    const waiting = gateWaiting(ws, st);
+    if (waiting) log(`  ${waiting}`);
     if (st.pr_url) log(`  pull request: ${st.pr_url}`);
     for (const [sub, s] of Object.entries(st.submodules ?? {})) {
       if (!s.done) log(`  submodule ${sub}: branch ${s.branch}${s.pr_url ? `, pull request: ${s.pr_url}` : ''}`);
@@ -675,19 +678,87 @@ export async function approve(req, gate, opts = {}) {
   throw new AiwsError(`Unknown gate '${gate}'. Use: design | pr`);
 }
 
+/**
+ * At a gate whose roles.yaml entry needs several roles: checks that the person may cast this vote now and
+ * returns it ({ cfg, email, round, role, finalSay, progress, completes }). Null when one approval settles the
+ * gate (roles off, or no `gates.<gate>.needs`).
+ */
+function prepareVote(ws, st, gate, opts) {
+  const cfg = loadRolesFromDisk(ws);
+  if (opts.final && !cfg) throw new AiwsError('--final needs aiws/config/roles.yaml (a role with final_say).');
+  if (!gateNeeds(cfg, gate).length) {
+    if (opts.as) throw new AiwsError(`--as needs gates.${gate}.needs in aiws/config/roles.yaml.`);
+    return null;
+  }
+  const email = currentEmail(ws.root);
+  const team = st.team ?? null;
+  const p = gateProgress(ws, st, gate, cfg);
+  if (p.complete) throw new AiwsError(`The ${gate} gate of ${st.req_id} already has every vote it needs (round ${p.round}).`);
+  const prior = p.votes.find((v) => v.email === email);
+  if (prior) {
+    throw new AiwsError(`${email} already approved this round (as ${prior.role ?? 'final say'}); waiting for: ${missingRoles(ws, st, gate, cfg, p)}.`);
+  }
+  if (opts.final) {
+    if (!opts.message || opts.message === true) throw new AiwsError('--final needs the reason: -m "why one approval is enough here"');
+    if (!hasFinalSay(cfg, email, team)) {
+      throw new AiwsError(`'${email}' has no role with the final say for ${team ? `team '${team}'` : 'this workspace'}: drop --final to vote.`, 3);
+    }
+    return { cfg, email, round: p.round, role: null, finalSay: true, progress: p, completes: true };
+  }
+  const mine = rolesOf(cfg, email, team);
+  let role;
+  if (opts.as) {
+    if (!p.needs.includes(opts.as)) throw new AiwsError(`'${opts.as}' is not needed at this gate (needs: ${p.needs.join(', ')}).`);
+    if (!p.missing.includes(opts.as)) {
+      throw new AiwsError(`'${opts.as}' was already approved this round by ${p.votes.find((v) => v.role === opts.as)?.email}.`);
+    }
+    if (!mine.has(opts.as)) throw new AiwsError(`'${email}' cannot stand for '${opts.as}' (roles: ${[...mine].join(', ') || 'none'}).`, 3);
+    role = opts.as;
+  } else {
+    role = p.missing.find((r) => mine.has(r));
+    if (!role) throw new AiwsError(`'${email}' holds none of the roles still missing here: ${missingRoles(ws, st, gate, cfg, p)}.`, 3);
+  }
+  return { cfg, email, round: p.round, role, finalSay: false, progress: p, completes: p.missing.every((r) => r === role) };
+}
+
+/** Commits a vote that does not complete its gate yet: only the record, the state stays at the gate. */
+function commitPartialVote(ws, st, gate, vote, file, by, opts) {
+  G.commit(ws.root, `chore(${st.req_id}): ${gate} vote by ${by} as ${vote.role}\n\nREQ-ID: ${st.req_id}\nAIWS-Approval: ${file}\n`, [file], {
+    sign: opts.sign,
+  });
+  log(`Vote recorded as ${vote.role} (${file}). ${waitingFor(ws, st, gate, vote.cfg)}`);
+}
+
 function approveDesign(req, opts) {
   const { ws, st } = openForHuman(req);
   const def = gateDef(ws, 'design');
   assertAt(st, def);
+  const vote = prepareVote(ws, st, 'design', opts);
   const by = currentUser(ws.root);
   const artifacts = hashArtifacts(ws, req, def.artifacts);
-  const file = recordApproval(ws, req, { gate: 'design', decision: 'approved', by, email: currentEmail(ws.root), notes: opts.message, artifacts });
-  addHistory(st, { phase: def.id, result: 'approved', by, record: path.basename(file) });
-  if (opts.message) {
-    // a condition of the approval binds the phases that build on the design, not only the record
-    const text = `Condition of the design approval, on top of the approved design: ${opts.message}`;
+  const file = recordApproval(ws, req, {
+    gate: 'design',
+    decision: 'approved',
+    by,
+    email: currentEmail(ws.root),
+    notes: opts.message,
+    artifacts,
+    ...(vote ? { round: vote.round, role: vote.role, finalSay: vote.finalSay } : {}),
+  });
+  if (vote && !vote.completes) return commitPartialVote(ws, st, 'design', vote, file, by, opts);
+  const voters = vote ? [...vote.progress.votes.map((v) => v.email), vote.email] : undefined;
+  addHistory(st, { phase: def.id, result: 'approved', by, record: path.basename(file), ...(voters ? { voters } : {}) });
+  // a condition of the approval binds the phases that build on the design, not only the record; at a gate with
+  // several people each vote's note is one
+  const notes = vote
+    ? [...vote.progress.votes.filter((v) => v.notes).map((v) => [v.email, v.notes]), ...(opts.message ? [[vote.email, opts.message]] : [])]
+    : opts.message
+      ? [[by, opts.message]]
+      : [];
+  for (const [who, note] of notes) {
+    const text = `Condition of the design approval, on top of the approved design: ${note}`;
     for (const id of ['planning', 'implementation', 'review']) {
-      if (ws.workflow.phases.some((p) => p.id === id)) addFeedback(st, id, `design approval by ${by}`, text);
+      if (ws.workflow.phases.some((p) => p.id === id)) addFeedback(st, id, `design approval by ${who}`, text);
     }
   }
   enterPhase(ws, st, def.on_approve);
@@ -889,7 +960,9 @@ export async function reject(req, gate, opts = {}) {
   const target = gate === 'pr' ? def.on_changes_requested : def.on_reject;
   const decision = gate === 'pr' ? 'changes_requested' : 'rejected';
   const artifacts = gate === 'design' ? hashArtifacts(ws, req, def.artifacts) : undefined;
-  const file = recordApproval(ws, req, { gate, decision, by, email: currentEmail(ws.root), notes: feedback, artifacts });
+  // at a gate with several people the rejection is named like a vote of the round it ends
+  const round = gateNeeds(loadRolesFromDisk(ws), gate).length ? (st.gate_round?.[gate] ?? 0) : undefined;
+  const file = recordApproval(ws, req, { gate, decision, by, email: currentEmail(ws.root), notes: feedback, artifacts, round });
   addFeedback(st, target, `${gate} ${decision} by ${by}`, feedback);
   addHistory(st, { phase: def.id, result: decision, by, record: path.basename(file) });
   enterPhase(ws, st, target);

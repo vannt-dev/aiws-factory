@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { AiwsError, run } from './util.js';
-import { inAiSession } from './gate.js';
+import { inAiSession, gateWaiting } from './gate.js';
 import { runStats } from './stats.js';
 import * as P from './parse.js';
 
@@ -20,6 +20,8 @@ export function gateChoices(ws, st) {
   const lines = [];
   const stats = runStats(ws, req);
   if (stats.cost_usd !== null) lines.push(`Cost so far: ${stats.cost_usd.toFixed(2)} USD list-price equivalent`);
+  const waiting = gateWaiting(ws, st);
+  if (waiting) lines.push(waiting[0].toUpperCase() + waiting.slice(1));
   const report = { key: 'report', label: 'Open the report in the browser' };
   const later = { key: 'later', label: 'Decide later' };
 

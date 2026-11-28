@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorkspace, aiws, ok, state, git, writeFile } from './helpers.js';
 import { as, withTeams } from './roles-helpers.js';
+import { Workspace } from '../src/workspace.js';
+import { loadState } from '../src/state.js';
+import { gateChoices } from '../src/gatemenu.js';
 
 /** A team-1 requirement waiting at the design gate (design needs techlead + testlead). */
 function atDesignGate() {
@@ -25,6 +28,8 @@ test('one vote is not enough: the gate waits for the missing role and only the v
     'aiws/work/REQ-001/approvals/design-r1-binh-cty-vn.yaml',
   ]);
   assert.match(aiws(root, ['status', 'REQ-001']).out, /waiting for: testlead/);
+  const choice = gateChoices(Workspace.open(root), loadState(Workspace.open(root), 'REQ-001'));
+  assert.ok(choice.lines.some((l) => /^Waiting for: testlead \(ha@cty\.vn\)$/.test(l)), choice.lines.join('\n'));
   const second = approve(root, 'ha@cty.vn');
   assert.equal(second.status, 0, second.out);
   const st = state(root);
@@ -48,7 +53,8 @@ test('--as picks the slot; one person fills one slot; an unneeded role is refuse
   ok(root, ['approve', 'REQ-001', 'design', '--yes', '--as', 'testlead'], as('binh@cty.vn'));
   let r = approve(root, 'ha@cty.vn');
   assert.equal(r.status, 3, r.out);
-  assert.match(r.out, /holds none of the roles still missing here: techlead \(held by .*binh@cty\.vn/);
+  // binh already voted, so the techlead slot falls to the one who stands for it by inheritance
+  assert.match(r.out, /holds none of the roles still missing here: techlead \(an@cty\.vn, o@cty\.vn\)/);
   r = approve(root, 'an@cty.vn', '--as', 'qa');
   assert.match(r.out, /'qa' is not needed at this gate \(needs: techlead, testlead\)/);
   r = approve(root, 'an@cty.vn', '--as', 'testlead');

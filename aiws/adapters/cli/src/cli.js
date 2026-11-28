@@ -72,7 +72,7 @@ Human-only (refuse to run inside an AI session; confirm interactively or pass --
   aiws gate REQ-001                    the decision that waits, as a menu: approve, reject, answer, open the
                                        report or decide later (also offered when \`aiws run\` stops at a gate in
                                        a terminal; --no-menu on run skips it)
-  aiws approve REQ-001 design|pr [-m NOTE] [--sign] [--no-merge-check]
+  aiws approve REQ-001 design|pr [-m NOTE] [--sign] [--no-merge-check] [--as ROLE] [--final -m REASON]
   aiws reject  REQ-001 design|pr -m FEEDBACK [--sign]
   aiws reject  REQ-001 pr --from-pr[=URL] [-m FEEDBACK]
                                        send the review comments of the draft pull request (inline ones with
@@ -158,7 +158,14 @@ export async function main(argv) {
     log(version());
     return 0;
   }
-  const human = { yes: Boolean(flags.yes), message: flags.message, sign: Boolean(flags.sign), fromPr: flags['from-pr'] };
+  const human = {
+    yes: Boolean(flags.yes),
+    message: flags.message,
+    sign: Boolean(flags.sign),
+    fromPr: flags['from-pr'],
+    as: flags.as,
+    final: Boolean(flags.final),
+  };
 
   switch (cmd) {
     case undefined:

@@ -11,6 +11,7 @@ import { writeScope, orchestratorPaths, matcher } from './scope.js';
 import { buildPrompt } from './prompt.js';
 import { validateOutputs, loadPlan } from './validate.js';
 import { designApprovalStatus, listApprovals } from './gate.js';
+import { loadRolesFromDisk } from './roles.js';
 import { buildTrace, traceMarkdown } from './trace.js';
 import { adapterName, getAdapter, preflightAdapters } from './adapters/index.js';
 import { detectStacks, reportText } from './stacks.js';
@@ -49,6 +50,11 @@ export function enterPhase(ws, st, id) {
     return;
   }
   const def = ws.phaseDef(id);
+  // a new round of a gate starts each time the requirement arrives at it (not when a run finds it still there):
+  // the votes of a gate that needs several people count within one round only
+  if (def.type === 'human_gate' && def.gate && st.phase !== id) {
+    st.gate_round = { ...(st.gate_round ?? {}), [def.gate]: (st.gate_round?.[def.gate] ?? 0) + 1 };
+  }
   if (def.type === 'human_gate') setPhase(st, id, 'waiting_human', gateMessage(def, st.req_id));
   else setPhase(st, id, 'running');
 }
@@ -284,7 +290,7 @@ function runSteps(ws, req, { once, maxSteps }) {
 
     if (AFTER_APPROVAL.has(st.phase)) {
       const gateDef = ws.workflow.phases.find((p) => p.gate === 'design');
-      const ap = designApprovalStatus(ws, req, gateDef?.artifacts);
+      const ap = designApprovalStatus(ws, req, gateDef?.artifacts, { st, cfg: loadRolesFromDisk(ws) });
       if (!ap.valid) {
         addHistory(st, { phase: st.phase, result: 'approval_invalidated', reason: ap.reason });
         enterPhase(ws, st, gateDef.id);
