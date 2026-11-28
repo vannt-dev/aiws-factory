@@ -282,6 +282,42 @@ Báo cáo cuối: file đã sửa, test đã thêm, kết quả chạy test.
 
 Skill quan trọng nhất cần viết tay ban đầu là `fe-conventions` và `be-conventions`, trích từ code hiện có: cấu trúc thư mục, pattern gọi API, xử lý lỗi, đặt tên, cách viết test. Discovery có thể sinh bản nháp, nhưng người phải chốt.
 
+## 6a. Vị trí của người và team (`roles.yaml`)
+
+Mục 6 nói về vai trò của **agent AI**. Mục này nói về **người**: ai trong dự án được chạy lệnh nào của người và ai phải duyệt ở mỗi gate. Hai thứ không liên quan nhau: tên vị trí `developer` hay `tester` ở đây là người, không phải agent cùng tên.
+
+Tuỳ chọn. Không có `aiws/config/roles.yaml` thì như trước: người nào cũng chạy được mọi lệnh của người, AI thì không lệnh nào.
+
+```
+aiws/config/roles.yaml          vị trí (roles), người toàn dự án (members), gate cần vị trí nào (gates)
+aiws/config/teams/<team>.yaml   mỗi team một file: email theo vị trí, chỉ áp dụng cho REQ của team đó
+```
+
+```yaml
+roles:
+  tester:   { can: [approve.pr] }
+  testlead: { inherits: [tester], can: [approve.design, reject] }
+  techlead: { inherits: [testlead], can: [approve.design, reject, redesign, revise], final_say: true }
+  pm:       { inherits: [techlead], can: [abandon, unlock, assign], final_say: true }
+members: { pm: [an@cong-ty.vn] }
+gates:
+  design: { needs: [techlead, testlead] }
+  pr:     { needs: [techlead, tester] }
+```
+
+Quy tắc:
+
+- **Quyền** (`can`) là tên lệnh: `new`, `new.from-issue`, `new.from-doc`, `run`, `resume`, `stop`, `answer`, `approve.design`, `approve.pr`, `reject` (cả hai gate), `reject.design`, `reject.pr`, `redesign`, `revise`, `abandon`, `unlock`, `assign`. Lệnh chỉ đọc không cần quyền.
+- **Kế thừa** (`inherits`) bắc cầu: nhận mọi quyền của vị trí kia và đứng thay nó được ở gate. Vòng kế thừa là lỗi cấu hình (`aiws check roles`).
+- **Phạm vi**: vị trí của một người với một REQ = vị trí trong `members` ∪ vị trí trong team của REQ (`aiws new --team`, `aiws assign --team`), rồi mở rộng theo kế thừa. File team chỉ gán email vào vị trí đã có trong `roles.yaml`.
+- **Nhận diện** bằng email git (`git var GIT_AUTHOR_IDENT`), không phân biệt hoa thường; `AIWS_USER` chỉ là tên hiển thị. Người mới chạy `aiws join --email ...` một lần; trước đó lệnh làm thay đổi bị từ chối, lệnh chỉ đọc cảnh báo.
+- **Gate nhiều người**: mỗi vị trí trong `needs` phải có một người khác nhau duyệt trong vòng hiện tại (từ lần gần nhất REQ vào gate). Mỗi lần `aiws approve` ghi một phiếu cho vị trí đầu tiên còn thiếu mà người đó đứng được (`--as` để chọn); đủ thì mới chuyển phase. Một lần reject kết thúc vòng. Không có `needs` thì một người có quyền là đủ.
+- **`final_say`**: người giữ vị trí này (hoặc vị trí kế thừa nó) chốt gate một mình bằng `--final -m "lý do"`, trong phạm vi khai báo (toàn dự án hoặc team); không có `--final` là phiếu thường.
+- **Nhiều máy**: có remote thì `aiws run` push nhánh REQ khi dừng ở gate cần nhiều người; `approve`/`reject` fetch và chuyển sang nhánh REQ (gate PR: nhánh knowledge) trước, push phiếu sau, push bị từ chối thì rebase và thử lại một lần.
+- **CI**: `aiws check approvals` đọc `roles.yaml` và `teams/` **từ nhánh base**; mỗi bản ghi approval mà PR thêm vào phải có email tác giả commit trùng email trong bản ghi, người đó giữ đúng vị trí với team của REQ, và mỗi gate đã qua đủ `needs`. PR tự sửa `roles.yaml` để cấp quyền cho mình không qua. Khuyến nghị CODEOWNERS cho `roles.yaml` (PM) và mỗi file team (techlead của team), cùng `approvals.require_signed: true`.
+
+Giới hạn: CLI chỉ nhắc (email git ai cũng đổi được); chặn thật là CI + CODEOWNERS + chữ ký commit. aiws không chặn được `git commit`/`git push` thường: dùng quyền repository và branch protection của host. Gate `pr` chạy sau khi PR đã merge, nên hai người review code trước khi merge là required reviewers của host. Lệnh không để lại bản ghi approval (`run`, `stop`, `new`...) chỉ được CLI kiểm. Chi tiết dùng: `aiws/README.vi.md` mục 3a.
+
 ## 7. Workflow YAML
 
 `aiws/config/workflow.yaml` là nguồn sự thật duy nhất về thứ tự phase và gate. Orchestrator đọc file này; AI không đọc.

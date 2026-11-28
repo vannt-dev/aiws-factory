@@ -95,7 +95,7 @@ Mọi output của AI phải theo **chuẩn quốc tế thông dụng** và **kh
 ## 3. Vòng đời một requirement
 
 ```bash
-aiws new REQ-001                 # tạo aiws/work/REQ-001 + nhánh aiws/REQ-001
+aiws new REQ-001                 # tạo aiws/work/REQ-001 + nhánh aiws/REQ-001 (--team T khi có vị trí, mục 3a)
 aiws run REQ-001                 # analysis → design → test spec → design review, dừng ở gate duyệt design
 #   đọc 02-design-review.md, 01-analysis.md, 02-design.md, 03-test-spec.md, api-contract.yaml
 aiws approve REQ-001 design      # hoặc: aiws reject REQ-001 design -m "đổi X vì Y"
@@ -116,6 +116,7 @@ Khi orchestrator dừng lại, `aiws status REQ-001` cho biết lý do và lện
 | --- | --- | --- |
 | Analysis có câu hỏi `[blocking]` | `analysis / waiting_human` | `aiws answer REQ-001 -m "..."` rồi `aiws run` |
 | Design sẵn sàng | `design_approval / waiting_human` | `aiws approve … design` hoặc `aiws reject … design -m` |
+| Gate cần nhiều người mới có một phần phiếu (mục 3a) | giữ nguyên gate, `waiting for: testlead (ha@…)` | những người được nêu tên duyệt tiếp; người khác không cần chạy gì |
 | Developer ghi `questions.md` | `design_change_requested` | `aiws answer … -m` (giữ design) hoặc `aiws redesign … -m` (quay lại design, phải duyệt lại) |
 | Task fail 3 lần | `implementation / blocked` | sửa tay hoặc revert, rồi `aiws resume REQ-001`, rồi `aiws run` |
 | REQ sẽ không làm tiếp (kẹt, hoặc không cần nữa) | mọi trạng thái trừ `done` | `aiws abandon REQ-001 -m LÝ_DO`: ghi lại kèm lý do và commit, nhả source lock; nhánh và `aiws/work/REQ-001` được giữ, không lệnh nào chạy tiếp REQ đó |
@@ -126,7 +127,7 @@ Khi orchestrator dừng lại, `aiws status REQ-001` cho biết lý do và lện
 | AI hết giới hạn sử dụng | giữ nguyên phase, vẫn `running` | không cần duyệt gì: chạy lại `aiws run REQ-001` khi giới hạn được đặt lại, hoặc `aiws run REQ-001 --wait` để tự chạy lại mỗi 15 phút |
 | Chưa chạy `aiws discover` (`aiws new` đã báo) | `analysis / blocked` | `aiws discover`, rồi `aiws run REQ-001`: block tự gỡ khi knowledge đã có, không cần `aiws resume` |
 
-Lệnh của người (`gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon`, `unlock`) **từ chối chạy trong phiên AI** và đòi gõ lại mã REQ để xác nhận (với `aiws gate`, chọn một mục trong menu chính là xác nhận). Trong script CI thì truyền `--yes`. `aiws detect --write` (và `aiws new --from-issue` / `--from-doc`) cũng từ chối chạy trong phiên AI: chúng ghi cấu hình hoặc requirement, là phần của người. Chạy từng lệnh một trong terminal: gọi từ script thì rất dễ bỏ sót dòng hỏi xác nhận.
+Lệnh của người (`gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon`, `unlock`, `assign`) **từ chối chạy trong phiên AI** và đòi gõ lại mã REQ để xác nhận (với `aiws gate`, chọn một mục trong menu chính là xác nhận). Trong script CI thì truyền `--yes`. `aiws detect --write` (và `aiws new --from-issue` / `--from-doc`) cũng từ chối chạy trong phiên AI: chúng ghi cấu hình hoặc requirement, là phần của người. Chạy từng lệnh một trong terminal: gọi từ script thì rất dễ bỏ sót dòng hỏi xác nhận.
 
 **Quyết định bằng menu.** Khi `aiws run` dừng ở một gate trong terminal của bạn, nó hiện những gì đang chờ và một menu: duyệt, từ chối (gõ điều cần đổi), trả lời câu hỏi, mở report, hoặc để sau. Chọn bằng phím mũi tên hoặc số rồi Enter; chọn là xác nhận, nên không phải gõ lại mã REQ. `aiws gate REQ-001` mở lại menu đó sau, còn `aiws run --no-menu` thì bỏ qua menu. Ở gate design, menu cho xem chi phí đến lúc đó, các finding còn mở của design review và mục "Quyết định cần duyệt" của design; ở gate PR là các task đã xong, finding còn mở của review và pull request, và khi đã có pull request thì menu còn cho yêu cầu sửa bằng chính các comment review của nó (`--from-pr`, bên dưới). Menu cần terminal và từ chối chạy trong phiên AI, như các lệnh.
 
@@ -155,6 +156,95 @@ Worktree cũng là cách đơn giản nhất để một trợ lý AI điều ph
 
 **Hook bảo vệ phải chạy được trước khi agent nào khởi động.** Hook bị lỗi thì không chặn được gì, nên `aiws run` và `aiws discover` kiểm tra hook trước và từ chối chạy nếu không đạt: phải có `.claude/settings.json` (`aiws sync claude`), và lệnh hook phải chạy được. Với workspace mang sẵn CLI (`aiws/adapters/cli`, như repo này), hook chạy từ thư mục đó và cần `node_modules` của nó; mỗi worktree có một bản riêng, và `aiws new --worktree` tự cài. Với dự án tạo bằng `aiws init`, hook là `aiws guard` và `aiws` phải có trên PATH. Muốn dùng lệnh khác thì đặt `claude.guard_command` trong `runtime.yaml`.
 
+## 3a. Vị trí và team
+
+Mặc định AIWS chỉ phân biệt người với AI: người nào cũng chạy được mọi lệnh của người. Dự án có nhiều người (PM, owner, techlead, tester, BrSE...) có thể khai báo ai giữ vị trí nào, mỗi vị trí được làm gì và ai phải duyệt ở mỗi gate. Tính năng này tuỳ chọn: không có `aiws/config/roles.yaml` thì mọi thứ chạy như trước.
+
+```
+aiws/config/roles.yaml          vị trí, người toàn dự án, gate (PM giữ file)
+aiws/config/teams/team-1.yaml   mỗi team một file: ai giữ vị trí nào trong team đó (techlead của team giữ file)
+```
+
+Kit mang theo `roles.example.yaml` và `teams/team-1.example.yaml`; đổi tên chúng là bật tính năng. Mẫu rút gọn:
+
+```yaml
+# aiws/config/roles.yaml
+roles:
+  developer: { can: [new, run, resume, stop] }
+  tester:    { can: [approve.pr] }
+  testlead:  { inherits: [tester], can: [approve.design, reject] }
+  brse:      { can: [new.from-issue, new.from-doc, answer] }
+  techlead:  { inherits: [developer, testlead], can: [approve.design, reject, redesign, revise], final_say: true }
+  owner:     { inherits: [techlead, brse], can: [abandon, unlock, assign] }
+  pm:        { inherits: [owner], final_say: true }
+members:                         # vị trí áp dụng cho mọi requirement
+  pm:   [an@cong-ty.vn]
+  brse: [khoa@cong-ty.vn]
+gates:
+  design: { needs: [techlead, testlead] }
+  pr:     { needs: [techlead, tester] }
+```
+
+```yaml
+# aiws/config/teams/team-1.yaml: vị trí chỉ áp dụng cho requirement của team-1
+techlead:  [binh@cong-ty.vn]
+testlead:  [ha@cong-ty.vn]
+tester:    [lan@cong-ty.vn, ha@cong-ty.vn]
+developer: [dung@cong-ty.vn, em@cong-ty.vn]
+```
+
+- **Vị trí** do bạn tự đặt tên; code không gán nghĩa riêng cho tên nào. `can` liệt kê các việc được làm: `new`, `new.from-issue`, `new.from-doc`, `run`, `resume`, `stop`, `answer`, `approve.design`, `approve.pr`, `reject` (cả hai gate; `reject.design` hoặc `reject.pr` cho một gate), `redesign`, `revise`, `abandon`, `unlock`, `assign`. `inherits` cho vị trí nhận mọi quyền của vị trí khác, bắc cầu, và được đứng thay vị trí đó ở gate. `final_say: true` cho người giữ vị trí được một mình chốt một gate (bên dưới); vị trí kế thừa nó cũng có quyền này, nên `owner` ở đây có final say qua `techlead`.
+- **Người** là email git, một vị trí nhiều người được; một người có thể giữ nhiều vị trí và ở nhiều team. `members` áp dụng cho mọi requirement, còn một team chỉ áp dụng cho requirement của team đó. Một team khai trong `roles.yaml` dưới `teams:` hoặc trong file riêng, không khai cả hai. Tên team gồm chữ, số, `-` và `_`. File team chỉ gán người vào vị trí mà `roles.yaml` đã khai, nên không tạo được quyền mới.
+- **Gate**: `gates.<design|pr>.needs` liệt kê các vị trí phải duyệt, mỗi vị trí một người khác nhau. Không khai thì một người có quyền `approve.<gate>` duyệt là đủ, như trước.
+- **Lệnh chỉ đọc** (`status`, `board`, `report`, `trace`, `stats`, `check`...) không cần vị trí nào.
+
+**Nhận diện người.** Một người là email của `git var GIT_AUTHOR_IDENT` (email git của bạn), so không phân biệt hoa thường. `AIWS_USER` chỉ là tên hiển thị trong bản ghi, không cấp quyền gì.
+
+```bash
+aiws join --email ban@cong-ty.vn    # một lần trên mỗi máy: đặt email git của repo này, ghi nhận bạn đã tham gia
+                                    # và in các vị trí của bạn
+aiws whoami                         # email, vị trí theo từng team, các lệnh được chạy, requirement đang chờ bạn
+aiws board --mine                   # chỉ các requirement đang chờ bạn
+aiws new REQ-001 --team team-1      # requirement thuộc team-1 (cả với --from-issue, --from-doc)
+aiws assign REQ-001 --team team-2   # chuyển sang team khác (quyền assign)
+aiws check roles                    # kiểm roles.yaml và teams/*.yaml: vị trí hay quyền lạ, kế thừa vòng tròn
+```
+
+Trước khi `aiws join`, mọi lệnh làm thay đổi gì đó đều từ chối với thông báo `You have no rights in this project yet: run aiws join ... first`, còn các lệnh chỉ đọc (`status`, `board`, `report`, `trace`, `stats`) chỉ cảnh báo. Lệnh mà vị trí của bạn không cho phép thì báo những vị trí được chạy nó và ai đang giữ. Dự án có team mà `aiws new` không kèm `--team` thì requirement không thuộc team nào, chỉ vị trí toàn dự án áp dụng (`aiws new` cảnh báo).
+
+**Gate cần nhiều người duyệt.** Với `design: { needs: [techlead, testlead] }`:
+
+```bash
+aiws approve REQ-001 design                     # binh (techlead): phiếu được tính cho techlead
+#   waiting for: testlead (ha@cong-ty.vn)
+aiws approve REQ-001 design                     # ha (testlead): gate đủ người, lần chạy đi tiếp được
+# cách khác:
+aiws approve REQ-001 design --as testlead       # chọn vị trí mà phiếu của bạn được tính
+aiws approve REQ-001 design --final -m "hotfix, một mình duyệt"   # vị trí final_say một mình chốt gate
+```
+
+Phiếu được tính cho vị trí đầu tiên còn thiếu mà người đó đứng được, trực tiếp hoặc qua kế thừa; `--as <vị trí>` để tự chọn. Gate giữ nguyên cho tới khi mọi vị trí cần có một người khác nhau duyệt trong vòng hiện tại; `aiws status`, `aiws gate`, `aiws board` và `aiws report` hiện vị trí còn thiếu. Một người duyệt hai lần trong một vòng bị từ chối, người không đứng được cho vị trí nào còn thiếu cũng vậy. Một lần reject của người có quyền có hiệu lực ngay và kết thúc vòng: các phiếu trước đó không còn được tính, design làm lại xong thì mọi người duyệt lại. Ở gate design, mọi phiếu phải khớp với các file design hiện tại, nên sửa chúng sau phiếu đầu tiên cũng làm phiếu đó mất hiệu lực. `--final -m "lý do"` chỉ được nhận từ người giữ vị trí `final_say`, trong phạm vi của họ (`pm` khai trong `members` cho mọi requirement, `techlead` của một team cho requirement của team đó); không có `--final` thì phiếu của người đó là phiếu bình thường, còn `--final` thiếu `-m` bị từ chối. Ở gate PR, `aiws approve REQ-001 pr` của mỗi người đều kiểm tra merge; người đầu tiên tạo nhánh `aiws/REQ-001-knowledge` và ghi phiếu của mình lên đó, và knowledge update chỉ bắt đầu khi gate đủ người.
+
+**Nhiều máy.** Khi workspace có git remote, `aiws run` push nhánh requirement lúc dừng ở gate cần nhiều người. Sau đó `aiws approve` và `aiws reject` fetch nhánh requirement (ở gate PR là nhánh knowledge) về trước và chuyển sang nhánh đó, từ chối nếu working tree còn thay đổi chưa commit, ghi phiếu rồi push. Push bị từ chối vì có người vừa duyệt cùng lúc thì được rebase và thử lại một lần. Không có remote thì phiếu chỉ commit ở máy, như trước.
+
+**CI.** `aiws check approvals` (đã là một bước của `.github/workflows/aiws-gates.yml`) đọc `roles.yaml` và các file team **từ nhánh base**, không bao giờ từ pull request, rồi kiểm mọi bản ghi approval mà pull request thêm vào: email tác giả commit trùng email trong bản ghi, người đó giữ đúng vị trí ghi trong bản ghi với team của requirement (hoặc có final say), và mỗi gate đã qua có đủ vị trí cần. Pull request sửa `roles.yaml` để tự cấp vị trí cho người viết thì không qua. `aiws check roles` chạy trong cùng workflow, trước bước kiểm approval. Nhánh base chưa có `roles.yaml` thì phần kiểm vị trí tắt, nên pull request đầu tiên thêm file này không bị kiểm theo nó.
+
+Khoá các file bằng CODEOWNERS và bắt buộc approval có chữ ký:
+
+```
+# .github/CODEOWNERS
+aiws/config/roles.yaml          @pm
+aiws/config/teams/team-1.yaml   @techlead-of-team-1
+```
+
+```yaml
+# aiws/config/policies.yaml
+approvals:
+  require_signed: true
+```
+
+**Giới hạn.** Phần kiểm ở CLI chỉ là nhắc, không phải bảo mật: ai cũng đổi được email git ở máy mình, và email tác giả commit cũng đặt được dễ như vậy. Chặn thật là CI cùng CODEOWNERS trên nhánh base, thêm chữ ký commit (`require_signed`). `require_signed` kiểm commit approval có chữ ký, không kiểm chữ ký đó là khoá của ai, nên muốn gắn phiếu với đúng người thì cần thêm thông tin của host về ai đã push (verified commit, branch protection). aiws không chặn được `git commit` hay `git push` thường: hãy dùng quyền repository và branch protection trên host. Gate `pr` của aiws chạy sau khi pull request đã merge, nên việc hai người xem code trước khi merge là việc của required reviewers trên host. `run`, `stop`, `new` và các lệnh khác không để lại bản ghi approval chỉ được CLI kiểm; CI không thấy chúng.
+
 ## 4. Enforcement: 4 lớp, lớp sau vẫn chặn khi lớp trước bị vượt
 
 | Lớp | Hiện thực |
@@ -173,6 +263,7 @@ Diff-scope là đảm bảo thật; hook chỉ giúp chặn sớm. Diff-scope **
 | `config/workflow.yaml` | Phase, thứ tự, gate, retry, route khi fail/critical. `language: vi|en` chọn ngôn ngữ của mọi tài liệu agent viết; `git_language: vi|en` (mặc định giống `language`) chọn ngôn ngữ của title task, thứ trở thành tiêu đề commit, để repo tiếng Anh có commit tiếng Anh trong khi tài liệu vẫn tiếng Việt. `workflow.<tên>.yaml` là một profile mà requirement có thể chạy theo (`aiws new --profile <tên>`); `small` chỉ có một bước design, test spec do architect viết luôn. `runs: 2` ở bước `unit_test` chạy mỗi suite hai lần: suite qua một lần, lỗi một lần thì task fail với lỗi "flaky", để test phụ thuộc thời gian hay thứ tự không qua nhờ may mắn (mỗi lần chạy có giới hạn 30 phút riêng). Không có lệnh "skip phase": muốn bỏ thì sửa file này qua review. |
 | `config/policies.yaml` | `protected_paths`, `maintainer_editable`, `read_deny`, `phase_write_scope`, `commands`, `bash_denylist`, `limits`, `approvals.require_signed`. `commands` gồm `<side>_build`, `<side>_test` và `<side>_lint` tuỳ chọn (lint/format như CI của dự án; `aiws detect` đề xuất cho script npm `lint`/`format:check`, ruff và cargo fmt), chạy sau mỗi task và developer được phép chạy. `api_contract_be` tuỳ chọn đối chiếu `api-contract.yaml` của requirement với route trong code BE ở phase review: `aiws detect` đề xuất `npx --yes openapi-drift@0 check --spec aiws/work/{req}/api-contract.yaml --source <thư mục> --framework <nestjs|express|fastify|spring> --fail-on code --format json` khi nhận ra một trong các framework đó (npx tải [openapi-drift](https://www.npmjs.com/package/openapi-drift) lúc check chạy, nên cần Node 22.18 và mạng; AIWS không cài gì). Mỗi operation của contract không có route nào phục vụ thành một finding critical; route mà contract không liệt kê, và route nằm dưới một prefix contract không ghi, thì không. Không khai báo lệnh này thì không có gì thay đổi. `api_contract_run` tuỳ chọn đi thêm một bước là gọi thật vào BE: với [openapi-postman-test-generator](https://www.npmjs.com/package/openapi-postman-test-generator), phase review sinh Postman collection từ contract rồi chạy với BE ở `--base-url` (ví dụ trong `policies.yaml`); request lỗi, status sai hay body không khớp schema làm check fail, exit code của lệnh là kết quả. Báo cáo (`report.html`, `junit.xml`, `newman.json`) nằm ở `aiws/work/<REQ>/evidence/api-run/` và được commit cùng review. BE phải đang chạy trước khi `aiws run` tới phase review; `aiws check api-contract` dùng cho CI không chạy lệnh này. Trên Windows với `core.autocrlf=true`, Prettier check báo lỗi mọi file được checkout với CRLF: đặt `git config core.autocrlf false` trong workspace (hoặc thêm `* text=auto eol=lf` vào `.gitattributes` của dự án). |
 | `config/runtime.yaml` | Adapter theo phase, map `model_hint` sang model (`opus`/`sonnet`), timeout, `guard_command`, `wait` (nhịp chạy lại của `--wait`), `notify` (lệnh hoặc webhook báo khi run dừng: tới gate, bị chặn, 80% ngân sách, tạm dừng vì hạn mức), `pull_request` (tới gate PR thì push nhánh và chạy lệnh mở pull request nháp, ví dụ `gh pr create --draft`; tắt khi không khai báo, lỗi thì gate giữ nguyên; requirement xong thì nhánh knowledge update cũng được mở pull request như vậy; `gh` là GitHub CLI mà `aiws reject --from-pr` gọi, mặc định `gh`, còn `feedback_command` thay nó cho host khác). |
+| `config/roles.yaml`, `config/teams/<team>.yaml` | Tuỳ chọn: các vị trí và lệnh mỗi vị trí được chạy, người giữ chúng cho cả dự án hay cho một team, và các vị trí mỗi gate cần (mục 3a). Không có file thì ai cũng chạy được lệnh của người. Đổi tên các file `*.example.yaml` kèm theo kit để dùng. |
 | `config/contracts/*.yaml` | Mỗi phase: agent, skills, tools, reads, outputs (heading bắt buộc, template), rules, checks, `max_attempts`. |
 | `agents/*.md` | Vai trò: frontmatter `id`, `description`, `tools`, `skills`, `model_hint` và thân là prompt. `{req}` và `{task}` được thay tự động. |
 | `skills/*/SKILL.md` | Kiến thức dùng chung, được chép sang `.claude/skills` và nhúng vào prompt headless. |
@@ -187,7 +278,7 @@ Hai chế độ dùng chung một bộ bảo vệ:
 - **Tự động:** `aiws run`.
 - **Tương tác:** mở `claude` trên nhánh `aiws/REQ-001` và yêu cầu *"dùng agent architect cho REQ-001"*. Hook suy ra phase từ `state.yaml` và chặn ghi sai phase. Phiên như vậy cũng được chạy `aiws run`, `aiws stop` và ghi ghi chú của riêng nó ra ngoài workspace; lệnh git và các lệnh gate vẫn bị chặn. Agent do `aiws run` khởi động thì không được nới bất kỳ điều nào trong số này.
 
-Trên `main`, không ở REQ nào, bạn được dùng Claude để bảo trì chính `aiws/` (agents, skills, config). Claude cũng có thể điều phối quy trình bằng `aiws new` (không kèm `--from-issue` hay `--from-doc`), `aiws run` hay `aiws status`; mỗi lần chạy vẫn dừng ở các gate của người. Riêng `source-legacy/`, `requirements/`, `state.yaml` và `approvals/` luôn bị khoá. AI không bao giờ được chạy các lệnh gate `gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon`, `unlock`, và khi đang ở trong một phase thì cũng không được tự khởi động `aiws run` lồng nhau.
+Trên `main`, không ở REQ nào, bạn được dùng Claude để bảo trì chính `aiws/` (agents, skills, config). Claude cũng có thể điều phối quy trình bằng `aiws new` (không kèm `--from-issue` hay `--from-doc`), `aiws run` hay `aiws status`; mỗi lần chạy vẫn dừng ở các gate của người. Riêng `source-legacy/`, `requirements/`, `state.yaml` và `approvals/` luôn bị khoá. AI không bao giờ được chạy các lệnh gate `gate`, `approve`, `reject`, `answer`, `redesign`, `revise`, `resume`, `abandon`, `unlock`, `assign`, và khi đang ở trong một phase thì cũng không được tự khởi động `aiws run` lồng nhau.
 
 Xem prompt một agent sẽ nhận: `aiws prompt REQ-001 design`.
 
@@ -199,7 +290,7 @@ Xem prompt một agent sẽ nhận: `aiws prompt REQ-001 design`.
 - `aiws board` đưa mọi requirement lên một trang (`aiws/work/board.html`, hoặc `--out FILE`; `--serve` để có trang cập nhật liên tục trên 127.0.0.1): trạng thái, thứ đang chờ người và lệnh cần chạy, pull request, chi phí, thời gian và lần hoạt động gần nhất, kèm link tới các report, trên mọi git worktree của repository (`--this-checkout` để chỉ xem checkout này; mục 3).
 - `aiws drift [REQ-001 ...]` kiểm tra design của các requirement đã xong có còn đúng với code không (mọi requirement đã xong khi không nêu tên). Với mỗi requirement, một lần chạy AI mới so các khẳng định trong `02-design.md`, `03-test-spec.md` và `api-contract.yaml` (quyết định, endpoint, schema, cột, file, hàm, test case) với code hôm nay, rồi trả lời bằng mọi khẳng định mà code không còn khớp, kèm `file:dòng` trong code làm bằng chứng, và một dòng tóm tắt. Orchestrator ghi câu trả lời đó vào `aiws/work/REQ-001/drift/<ngày>.md` và không commit gì. Lần chạy chỉ đọc: Claude chỉ có Read, Grep và Glob (không shell, không tool MCP), Codex chạy trong sandbox read-only, hook guard chặn mọi lệnh ghi, diff-scope revert mọi thay đổi và đánh fail lần chạy. Câu trả lời thiếu dòng tóm tắt, hoặc có finding không kèm `file:dòng` trong code, được gửi lại một lần kèm lý do. Exit code 0 là không có drift, 1 là có drift, 2 là có requirement không kiểm tra được, 75 là hết hạn mức AI: một job CI chạy định kỳ có thể chạy `aiws drift` và giữ các báo cáo làm artifact. `--dry-run` in prompt và không chạy gì. Evidence của các lần chạy nằm ở `aiws/work/_drift/evidence/runs/`; `phases: {drift: {adapter: codex}}` trong `runtime.yaml` để chạy bằng Codex. Workspace tạo trước khi có lệnh này lấy agent (`aiws/agents/drift-checker.md`) và contract (`aiws/config/contracts/drift.yaml`) qua `aiws upgrade`.
 - Commit của task có các trailer `REQ-ID`, `Task`, `Tests`, `AIWS-Run`. Lệnh `git log --grep "REQ-ID: REQ-001"` liệt kê mọi thay đổi của một REQ.
-- CI chạy `aiws check commit-trailer --req REQ-001`, `aiws check approvals --req REQ-001` (bật `require_signed` để bắt buộc approval ký GPG/SSH qua `aiws approve --sign`), `aiws trace REQ-001` và `aiws check build`. Lệnh cuối chạy lại mọi lệnh `<side>_lint`, `<side>_build` và `<side>_test` trong `policies.yaml`, để code sắp merge được build và test lại bên ngoài lần chạy của AI.
+- CI chạy `aiws check commit-trailer --req REQ-001`, `aiws check approvals --req REQ-001` (bật `require_signed` để bắt buộc approval ký GPG/SSH qua `aiws approve --sign`; nhánh base có `roles.yaml` thì lệnh còn kiểm vị trí của từng người duyệt, mục 3a), `aiws check roles`, `aiws trace REQ-001` và `aiws check build`. Lệnh cuối chạy lại mọi lệnh `<side>_lint`, `<side>_build` và `<side>_test` trong `policies.yaml`, để code sắp merge được build và test lại bên ngoài lần chạy của AI.
 
 ## 8. Chi phí
 

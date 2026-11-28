@@ -45,6 +45,19 @@ Trên Windows mà chưa `npm link`, hãy gõ `node aiws\adapters\cli\bin\aiws.js
 - Ở gate pull request, merge pull request của submodule trước, bằng merge commit (không squash), rồi mới tới của workspace. `aiws approve REQ-001 pr` tự fetch và kiểm tra cả hai, nên bạn không phải cập nhật nhánh local bằng tay. Sau đó submodule được để ở trạng thái detached trên commit đã merge, giống như `git submodule update`.
 - Chưa hỗ trợ: `--worktree`, submodule có submodule riêng bên trong, và submodule thêm vào sau `aiws new`.
 
+### Khi bạn vào một dự án có phân vị trí
+
+Dự án có thể khai báo ai làm gì trong `aiws/config/roles.yaml`, mỗi team một file trong `aiws/config/teams/` ([hướng dẫn vận hành, mục 3a](https://github.com/vannt-dev/aiws-factory/blob/main/aiws/README.vi.md#3a-vị-trí-và-team)). Nếu có, hãy làm một lần trên máy của bạn, với đúng email mà dự án đã khai cho bạn:
+
+```bash
+aiws join --email ban@cong-ty.vn    # đặt email git của repo này và in các vị trí của bạn
+aiws whoami                         # vị trí theo từng team, các lệnh được chạy, việc đang chờ bạn
+```
+
+Trước khi join, mọi lệnh làm thay đổi gì đó đều từ chối với thông báo "You have no rights in this project yet: run aiws join ... first"; `aiws status`, `aiws board` và các lệnh chỉ đọc khác chỉ cảnh báo. Nếu `aiws join` không in vị trí nào, hãy nhờ người giữ `roles.yaml` (thường là PM) hoặc file của team bạn (thường là techlead của team) thêm email của bạn vào. `aiws board --mine` liệt kê các requirement đang chờ bạn.
+
+Requirement thuộc một team khi được tạo bằng `aiws new REQ-001 --team team-1`; vị trí trong team của bạn chỉ tính với requirement của team đó.
+
 ## 2. Viết requirement
 
 Requirement là một file Markdown ngắn do người viết và commit: `requirements/REQ-001-ten-ngan.md`. AI được đọc thư mục này nhưng không bao giờ ghi được vào đó.
@@ -144,6 +157,15 @@ Bạn cũng có thể sửa tay các tài liệu trước khi duyệt. Approval 
 
 Đôi khi design yêu cầu bạn chọn. Ở REQ-005, design nêu ba cách xử lý bấm đúp khi đang lọc và được viết theo cách thứ nhất; duyệt nguyên trạng là chấp nhận lựa chọn mặc định đó, còn trả lại kèm ghi chú thì chọn được cách khác.
 
+**Khi gate chờ người khác.** Nếu `roles.yaml` ghi gate design cần, ví dụ, một techlead và một testlead, thì lần duyệt của bạn là một phiếu và gate chờ tiếp:
+
+```
+$ aiws approve REQ-001 design
+waiting for: testlead (ha@cong-ty.vn)
+```
+
+Hãy báo cho người được nêu tên; không cần chạy gì thêm. Họ duyệt từ máy của họ: khi có git remote, `aiws approve` fetch nhánh requirement, chuyển sang nhánh đó (họ cần commit hoặc cất thay đổi đang dở trước) và push phiếu của họ lên; khi vị trí cuối cùng đã duyệt thì gate mở và `aiws run REQ-001` đi tiếp. Phiếu của bạn được tính cho vị trí đầu tiên còn thiếu mà bạn đứng được; `--as testlead` để chọn vị trí khác. Duyệt hai lần bị từ chối. Có người reject thì các phiếu đến lúc đó không còn được tính, và mọi người duyệt lại design đã làm lại; sửa file design sau một phiếu cũng làm phiếu đó mất hiệu lực. Người có final say (PM, hoặc techlead của team) một mình chốt được gate bằng `aiws approve REQ-001 design --final -m "lý do"`; không có `--final` thì lần duyệt của họ là phiếu bình thường.
+
 **Nếu chi phí đã cao**, hãy nâng ngân sách ngay lúc này, trước khi duyệt. Từ mức 80% ngân sách, `aiws run` nhắc điều này khi dừng ở gate. `aiws resume REQ-001 --budget 55` chạy được ở gate này; sau khi duyệt, requirement chạy tiếp, và ngân sách chỉ nâng được khi nó đã khoá requirement.
 
 ## 5. Trong lúc AI implement
@@ -177,7 +199,7 @@ Lần chạy dừng với `phase=pr_approval status=waiting_human`. Từ đây l
 
    Planner thêm một task sửa, developer làm task đó, rồi một lượt review tiếp nối chạy. Push lại là pull request tự cập nhật. Trên demo, một vòng như vậy cho thay đổi bốn dòng mất 7 phút AI chạy và tốn 3,39 USD.
 4. **Merge pull request.** Cách merge nào cũng được; merge commit giữ mỗi task một commit, tốt nhất cho truy vết.
-5. **Xác nhận đã merge.** Cập nhật nhánh gốc ở máy trước, rồi chạy `aiws approve REQ-001 pr`. Lệnh này kiểm tra nhánh đã thật sự được merge, ghi approval và chuyển sang nhánh mới `aiws/REQ-001-knowledge`.
+5. **Xác nhận đã merge.** Cập nhật nhánh gốc ở máy trước, rồi chạy `aiws approve REQ-001 pr`. Lệnh này kiểm tra nhánh đã thật sự được merge, ghi approval và chuyển sang nhánh mới `aiws/REQ-001-knowledge`. Khi gate cần nhiều người, mỗi người chạy `aiws approve REQ-001 pr` sau khi merge, và knowledge update bắt đầu khi người cuối cùng đã duyệt, như ở gate design (mục 4). Hai người xem code trước khi merge là luật của git host (required reviewers), không phải của aiws.
 6. **Kết thúc.** `aiws run REQ-001` cập nhật `aiws/knowledge/` theo những gì requirement đã đổi. Push `aiws/REQ-001-knowledge` và merge nó qua một pull request nhỏ riêng. Lúc này requirement ở trạng thái `done`.
 
 Ở gate này không nâng trước được ngân sách, vì nhánh của requirement phải giữ nguyên đúng như pull request sẽ merge.
@@ -194,6 +216,7 @@ Muốn chạy requirement trong một slot của [lane](https://github.com/vannt
 | --- | --- | --- |
 | `design_approval` / `waiting_human` | Design đã sẵn sàng | Mục 4 |
 | `pr_approval` / `waiting_human` | Code đã sẵn sàng cho pull request | Mục 6 |
+| Gate có `waiting for: <vị trí> (<email>)` | Gate cần thêm người, mới có một phần đã duyệt | Những người được nêu tên duyệt; mục 4 |
 | `analysis` / `waiting_human`, có câu hỏi blocking | Analyst không đi tiếp được nếu thiếu câu trả lời | `aiws answer REQ-001 -m "..."`, rồi `aiws run` |
 | `design_change_requested` | Developer hỏi trong `questions.md` | `aiws answer` hoặc `aiws redesign`, rồi `aiws run` |
 | `blocked`, "failed 3 attempts" | Một bước lỗi ở mọi lần được phép thử: ba lần, riêng review và knowledge update là hai lần | Đọc lý do và file cuối trong `evidence/runs/`. Sửa nguyên nhân hoặc revert bằng tay, rồi `aiws resume REQ-001` và `aiws run` |
@@ -208,6 +231,8 @@ Một số lỗi xuất hiện trước khi lần chạy bắt đầu:
 | "Source lock is held by REQ-002" | Mỗi lúc chỉ một requirement được ghi source. Hãy làm xong và merge requirement kia. Nếu lock bị treo thì chạy `aiws unlock` |
 | "The guard hook cannot start" | Chạy `aiws sync claude`; trong worktree thì chạy `npm ci --omit=dev` ở thư mục `aiws/adapters/cli` của nó |
 | Lệnh duyệt từ chối chạy | Lệnh được gọi trong phiên AI. Hãy chạy nó trong terminal của chính bạn |
+| "You have no rights in this project yet: run aiws join ... first" | `aiws join --email ban@cong-ty.vn` (mục 1) |
+| "'ban@cong-ty.vn' may not run 'approve.design' ..." | Vị trí của bạn không được làm việc này; thông báo nêu các vị trí được làm và ai đang giữ. `aiws whoami` liệt kê những gì bạn được chạy |
 
 `aiws resume`, cũng như mọi lệnh duyệt, yêu cầu bạn gõ lại mã requirement. Truyền `--yes` để bỏ bước hỏi này trong script.
 
