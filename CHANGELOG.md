@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-11-29
+
 - `aiws remind [--older-than HOURS] [--dry-run]`: lists the requirements that have waited for a person longer
   than HOURS (default 24) at a gate, at a question or blocked, each with how long, what it waits for, who can
   act and the command to run, and sends each through `runtime.yaml -> notify` as the event `reminder`
@@ -646,7 +648,8 @@ workspace (a Java backend, a JavaScript frontend and a PHP legacy system).
 - Landing page on GitHub Pages, MIT license, contribution guidelines, code of conduct,
   security policy, CI on Windows, Linux and macOS, Dependabot, issue and PR templates.
 
-[Unreleased]: https://github.com/vannt-dev/aiws-factory/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/vannt-dev/aiws-factory/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/vannt-dev/aiws-factory/compare/v0.15.1...v0.16.0
