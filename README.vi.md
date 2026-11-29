@@ -61,6 +61,7 @@ aiws revise REQ-001 -m "lý do"   # lệnh của người: nội dung requiremen
 aiws abandon REQ-001 -m "không cần nữa"   # lệnh của người: bỏ một requirement sẽ không làm tiếp (status abandoned)
 aiws drift               # requirement đã xong: một lần chạy chỉ đọc liệt kê mọi khẳng định của design mà code không còn khớp (exit 1 khi có drift)
 aiws board --serve       # trang chỉ để xem mọi requirement của mọi worktree, cập nhật liên tục ở http://127.0.0.1:4319 (aiws board: một file HTML để gửi)
+aiws remind              # requirement đã chờ người lâu hơn 24 giờ (gate, câu hỏi, bị chặn): ai xử lý được, gửi lại qua notify; dùng cho cron
 aiws join --email ban@cong-ty.vn   # khi có aiws/config/roles.yaml (tuỳ chọn): vị trí, team và ai duyệt mỗi gate; mỗi người chạy một lần
 ```
 

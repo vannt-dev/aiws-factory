@@ -10,7 +10,8 @@ import { runShell, warn, osCommand } from './util.js';
  *     webhook: ${AIWS_WEBHOOK_URL}                 # POST {text, content, req, event, phase, status} as JSON;
  *                                                  # ${VAR} is read from the environment, so no secret sits in git
  *
- * A notification that fails only warns: it never changes what the run did.
+ * A notification that fails only warns: it never changes what the run did. `aiws remind` sends the event
+ * `reminder` through the same channels, whatever `events` says.
  */
 const EVENTS = ['gate', 'blocked', 'budget', 'paused'];
 
@@ -36,21 +37,42 @@ export function expandEnv(value, env = process.env) {
   return missing ? { missing } : out;
 }
 
+/**
+ * The message as it is put into the command line for `{message}`: the characters a shell acts on are taken out
+ * (quotes, `$`, backticks, `\`, `%`, `!`, `^`, `&`, `|`, `;`, `<`, `>`, brackets, line breaks), since the text holds a
+ * block reason or a title that an agent or another person's branch wrote. AIWS_NOTIFY_MESSAGE keeps the full text.
+ */
+export function shellText(text) {
+  return String(text)
+    .replace(/["'`$\\%!^&|;<>(){}\r\n]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
 function enabled(cfg, event) {
   const events = Array.isArray(cfg.events) && cfg.events.length ? cfg.events : EVENTS;
   return events.includes(event);
 }
 
-/** Sends one notification through every configured channel. Resolves when all have been tried. */
-export async function notify(ws, { event, req, phase, status, message }) {
+/** True when `runtime.yaml -> notify` names a channel (a command or a webhook). */
+export function hasChannel(ws) {
   const cfg = ws.runtime.notify;
-  if (!cfg || !enabled(cfg, event)) return [];
+  return Boolean(cfg && (osCommand(cfg.command) || cfg.webhook));
+}
+
+/**
+ * Sends one notification through every configured channel. Resolves when all have been tried. `events` of the
+ * configuration chooses among the stops of `aiws run`; with `always` (a reminder a person asked for) it is not read.
+ */
+export async function notify(ws, { event, req, phase, status, message, always = false }) {
+  const cfg = ws.runtime.notify;
+  if (!cfg || (!always && !enabled(cfg, event))) return [];
   const sent = [];
   const text = `${req}: ${message}`;
   const command = osCommand(cfg.command);
   if (command) {
     const line = command
-      .replace(/\{message\}/g, text.replace(/["\r\n]+/g, ' '))
+      .replace(/\{message\}/g, () => shellText(text))
       .replace(/\{req\}/g, req)
       .replace(/\{event\}/g, event);
     const res = runShell(line, {

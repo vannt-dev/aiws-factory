@@ -170,3 +170,13 @@ test('stopEvent and expandEnv', () => {
   assert.deepEqual(expandEnv('${MISSING}', {}), { missing: 'MISSING' });
   assert.equal(expandEnv(undefined), undefined);
 });
+
+test('the message put into the command line holds nothing a shell acts on', async () => {
+  const { shellText } = await import('../src/notify.js');
+  assert.equal(
+    shellText('REQ-001: blocked: $(rm -rf .) `id` "x" & del %TEMP% | a > b; c\nd'),
+    'REQ-001: blocked: rm -rf . id x del TEMP a b c d'
+  );
+  const plain = 'REQ-001: waits 26 h for approve.design: an, binh - run: aiws gate REQ-001';
+  assert.equal(shellText(plain), plain);
+});

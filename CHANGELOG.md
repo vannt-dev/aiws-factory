@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `aiws remind [--older-than HOURS] [--dry-run]`: lists the requirements that have waited for a person longer
+  than HOURS (default 24) at a gate, at a question or blocked, each with how long, what it waits for, who can
+  act and the command to run, and sends each through `runtime.yaml -> notify` as the event `reminder`
+  (whatever `events` says; without a channel it only lists). With `roles.yaml`, a gate that needs several
+  roles names the roles still missing and the people who hold them. It reads this checkout, the other
+  worktrees and the requirement branches only the remote has (as of the last `git fetch`), changes nothing
+  and keeps no record, so cron or a scheduled CI job can run it; exit 1 when something waited that long.
+- `notify.command`: the text put in for `{message}` no longer holds the characters a shell acts on (quotes,
+  `$`, backticks, `\`, `%`, `!`, `^`, `&`, `|`, `;`, `<`, `>`, brackets, line breaks), so a block reason or a
+  title written by an agent or pushed on another person's branch cannot run a command there.
+  `AIWS_NOTIFY_MESSAGE` still carries the full text.
+
 ## [0.18.0] - 2026-11-29
 
 - Roles and teams (off until `aiws/config/roles.yaml` exists; without it anyone may run the human-only

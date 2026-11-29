@@ -72,6 +72,19 @@ export function decisionCommand(req, kept) {
  * requirements of this checkout and its worktrees, which the board lists already.
  */
 export function remoteWaiting(ws, cfg, email, known) {
+  const rows = [];
+  for (const { req, ref, st, records } of remoteStates(ws, known)) {
+    const kept = waitingOn(ws, st, cfg, email, { records });
+    if (kept) rows.push({ req, kept, title: st.title, ref });
+  }
+  return rows;
+}
+
+/**
+ * The requirements this machine knows only from remote-tracking branches, each with the state and the approval
+ * records read from its branch: { req, ref, st, records }. `known`: the requirements to leave out.
+ */
+export function remoteStates(ws, known) {
   const refs = G.git(ws.root, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes'], { allowFail: true })
     .stdout.split('\n')
     .map((s) => s.trim())
@@ -108,8 +121,7 @@ export function remoteWaiting(ws, cfg, email, known) {
         // an unreadable record is left out; the gate then waits on one more person than it should
       }
     }
-    const kept = waitingOn(ws, st, cfg, email, { records });
-    if (kept) rows.push({ req, kept, title: st.title, ref });
+    rows.push({ req, ref, st, records });
   }
   return rows;
 }

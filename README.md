@@ -62,6 +62,7 @@ aiws revise REQ-001 -m "why"   # human-only: the requirement text changed after 
 aiws abandon REQ-001 -m "no longer needed"   # human-only: drop a requirement that will not be finished (status abandoned)
 aiws drift               # finished requirements: a read-only run lists each design claim the code no longer matches (exit 1 on drift)
 aiws board --serve       # read-only page over every requirement of every worktree, live on http://127.0.0.1:4319 (aiws board: an HTML file to share)
+aiws remind              # requirements that waited for a person longer than 24 h (gate, question, blocked): who can act, sent again through notify; for cron
 aiws join --email you@company.com   # with aiws/config/roles.yaml (optional): roles, teams and who approves each gate; once per person
 ```
 

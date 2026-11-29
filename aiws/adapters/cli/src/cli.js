@@ -71,6 +71,15 @@ Requirement lifecycle
                                        may approve, or at a question you may answer (with --out or --serve too)
   aiws whoami                          your git email, whether you joined, your roles (project-wide and per
                                        team), what you may run and the requirements waiting on you
+  aiws remind [--older-than HOURS] [--dry-run]
+                                       the requirements that have waited for a person longer than HOURS (default
+                                       24): at a gate, at a question or blocked, with how long, who can act (with
+                                       roles.yaml: the roles a gate still misses and their people) and the command;
+                                       each is sent through runtime.yaml -> notify as the event \`reminder\`,
+                                       whatever its \`events\` says. Also reads the other worktrees and the
+                                       requirement branches only the remote has (run git fetch first). Changes
+                                       nothing, so a scheduled job can run it; exit 1 when something waited
+                                       that long; --dry-run lists and sends nothing
 
 Human-only (refuse to run inside an AI session; confirm interactively or pass --yes)
   aiws gate REQ-001                    the decision that waits, as a menu: approve, reject, answer, open the
@@ -141,6 +150,7 @@ const VALUE_FLAGS = new Set([
   '--team',
   '--as',
   '--email',
+  '--older-than',
 ]);
 
 export function parseArgs(argv) {
@@ -247,6 +257,12 @@ export async function main(argv) {
     case 'whoami':
       C.whoami();
       return 0;
+    case 'remind':
+      return C.remind({
+        olderThan: flags['older-than'],
+        dryRun: Boolean(flags['dry-run']),
+        thisCheckout: Boolean(flags['this-checkout']),
+      });
     case 'join':
       C.join({ email: flags.email });
       return 0;

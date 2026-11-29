@@ -55,7 +55,8 @@ import { runStats, statsLine, workspaceStats, statsText, estimateFromHistory, es
 import { getAdapter, preflightAdapters } from './adapters/index.js';
 import * as DS from './diffscope.js';
 import { writeScope, orchestratorPaths, classify, matcher } from './scope.js';
-import { notify, stopEvent } from './notify.js';
+import { notify, stopEvent, hasChannel } from './notify.js';
+import { overdue, reminderLine, reminderMessage, DEFAULT_HOURS } from './remind.js';
 import { issueViewArgs, fetchIssue, requirementFromIssue, issueLabel, slug } from './issue.js';
 import { readDocument, requirementFromDoc } from './docreq.js';
 import { checkReviewGate, syncReviewproofSkip } from './reviewgate.js';
@@ -1700,6 +1701,40 @@ export function join({ email } = {}) {
 export function whoami() {
   const ws = Workspace.open();
   for (const line of whoamiLines(ws)) log(line);
+}
+
+/**
+ * `aiws remind [--older-than HOURS] [--dry-run]`: lists the requirements that have waited for a person (a gate,
+ * a question, a block) longer than HOURS and sends each through `runtime.yaml -> notify` as the event
+ * `reminder`. Writes nothing in the workspace. Returns the exit code: 1 when something waited that long.
+ */
+export async function remind({ olderThan, dryRun = false, thisCheckout = false } = {}) {
+  const given = olderThan === undefined ? String(DEFAULT_HOURS) : olderThan === true ? '' : String(olderThan).trim();
+  const hours = given === '' ? NaN : Number(given);
+  if (!Number.isFinite(hours) || hours < 0) {
+    throw new AiwsError(`--older-than takes a number of hours (0 or more), not '${given}'.`);
+  }
+  const ws = Workspace.open();
+  ws.warnKitVersion();
+  const { rows, younger, notes } = overdue(ws, { hours, otherWorktrees: !thisCheckout });
+  for (const note of notes) log(`  ${note}`);
+  if (!rows.length) {
+    const less = younger ? ` (${younger} ${younger === 1 ? 'waits' : 'wait'} for less)` : '';
+    log(`Nothing waits for a person longer than ${hours} h${less}.`);
+    return 0;
+  }
+  log(`${rows.length} requirement(s) wait for a person longer than ${hours} h:`);
+  for (const r of rows) log(reminderLine(r));
+  if (dryRun) log('--dry-run: nothing sent.');
+  else if (!hasChannel(ws)) log('nothing sent: runtime.yaml has no notify command or webhook.');
+  else {
+    for (const r of rows) {
+      const message = reminderMessage(r);
+      const sent = await notify(ws, { event: 'reminder', req: r.req, phase: r.phase, status: r.status, message, always: true });
+      log(`  ${r.req}: ${sent.length ? `reminded (${sent.join(', ')})` : 'not sent'}`);
+    }
+  }
+  return 1;
 }
 
 export function trace(req, { write = true } = {}) {
