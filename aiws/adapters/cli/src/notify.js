@@ -37,6 +37,18 @@ export function expandEnv(value, env = process.env) {
   return missing ? { missing } : out;
 }
 
+/**
+ * The message as it is put into the command line for `{message}`: the characters a shell acts on are taken out
+ * (quotes, `$`, backticks, `\`, `%`, `!`, `^`, `&`, `|`, `;`, `<`, `>`, brackets, line breaks), since the text holds a
+ * block reason or a title that an agent or another person's branch wrote. AIWS_NOTIFY_MESSAGE keeps the full text.
+ */
+export function shellText(text) {
+  return String(text)
+    .replace(/["'`$\\%!^&|;<>(){}\r\n]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
 function enabled(cfg, event) {
   const events = Array.isArray(cfg.events) && cfg.events.length ? cfg.events : EVENTS;
   return events.includes(event);
@@ -60,7 +72,7 @@ export async function notify(ws, { event, req, phase, status, message, always = 
   const command = osCommand(cfg.command);
   if (command) {
     const line = command
-      .replace(/\{message\}/g, text.replace(/["\r\n]+/g, ' '))
+      .replace(/\{message\}/g, () => shellText(text))
       .replace(/\{req\}/g, req)
       .replace(/\{event\}/g, event);
     const res = runShell(line, {
