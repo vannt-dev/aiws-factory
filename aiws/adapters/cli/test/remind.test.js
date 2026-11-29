@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { makeWorkspace, aiws, ok, state, git, bareRepo, tempDir } from './helpers.js';
+import { makeWorkspace, aiws, ok, state, git, bareRepo, tempDir, mergeToMain } from './helpers.js';
 import { as, withTeams, join } from './roles-helpers.js';
 import { Workspace } from '../src/workspace.js';
 import { loadState } from '../src/state.js';
@@ -98,7 +98,7 @@ test('remind lists a requirement only once its gate waited longer than the limit
   assert.equal(lines.length, 1);
   assert.deepEqual(lines[0].argv, ['reminder', 'REQ-001']);
   assert.equal(lines[0].phase, 'design_approval');
-  assert.match(lines[0].message, /^REQ-001: waits \d+ min for approve\.design - run `aiws gate REQ-001`/);
+  assert.match(lines[0].message, /^REQ-001: waits \d+ min for approve\.design - run: aiws gate REQ-001$/);
   // reminding changes nothing in the workspace
   assert.equal(git(root, ['status', '--porcelain']).trim(), '');
 
@@ -206,7 +206,40 @@ test('with roles, a reminder names the roles still missing and the people who ho
   const rows = overdue(new Workspace(other), { now: later(waitSince(st), 30), hours: 24 }).rows;
   assert.equal(rows.length, 1);
   assert.equal(rows[0].who, 'techlead (binh@cty.vn)');
-  assert.equal(reminderMessage(rows[0]), 'waits 30 h for approve.design: techlead (binh@cty.vn) - run `aiws gate REQ-001`');
+  assert.equal(reminderMessage(rows[0]), 'waits 30 h for approve.design: techlead (binh@cty.vn) - run: aiws gate REQ-001');
+});
+
+test('a checkout of main follows the remote branch of a requirement whose pull request was merged', () => {
+  const root = makeWorkspace({ discover: true });
+  const origin = bareRepo('aiws-origin-');
+  git(root, ['remote', 'add', 'origin', origin]);
+  git(root, ['push', '-q', 'origin', 'main']);
+  ok(root, ['new', 'REQ-001']);
+  ok(root, ['run', 'REQ-001']);
+  ok(root, ['approve', 'REQ-001', 'design', '--yes']);
+  ok(root, ['run', 'REQ-001']);
+  assert.equal(state(root).phase, 'pr_approval');
+  const since = waitSince(state(root));
+  git(root, ['push', '-q', 'origin', 'aiws/REQ-001']);
+  mergeToMain(root);
+  git(root, ['push', '-q', 'origin', 'main']);
+
+  // main now holds the state the requirement had at the PR gate: it does wait for approve.pr
+  const clone = () => {
+    const dir = tempDir('aiws-machine-');
+    git(dir, ['clone', '-q', '-c', 'core.autocrlf=false', origin, '.']);
+    return overdue(new Workspace(dir), { now: later(since, 30), hours: 24 }).rows;
+  };
+  const rows = clone();
+  assert.deepEqual(
+    rows.map((r) => [r.req, r.what]),
+    [['REQ-001', 'approve.pr']]
+  );
+
+  // the gate is passed on the knowledge branch; main still says pr_approval, and must not be believed
+  ok(root, ['approve', 'REQ-001', 'pr', '--yes']);
+  git(root, ['push', '-q', 'origin', 'aiws/REQ-001-knowledge']);
+  assert.deepEqual(clone(), []);
 });
 
 test('help lists remind, and it runs inside an AI session (it decides nothing)', () => {

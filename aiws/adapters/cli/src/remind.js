@@ -1,6 +1,7 @@
 // `aiws remind`: the requirements that have waited for a person longer than a limit, told again through
 // `runtime.yaml -> notify`. `aiws run` reports a stop once; a gate nobody acted on stays silent after that.
 // Read-only: it writes nothing in the workspace, so a scheduled job can run it as often as it likes.
+import fs from 'node:fs';
 import { loadRolesFromDisk, allowed } from './roles.js';
 import { gateNeeds, gateProgress, missingRoles } from './gate.js';
 import { buildBoard } from './board.js';
@@ -68,6 +69,15 @@ function rolesOrNull(ws) {
   }
 }
 
+/** How many approval records the checkout holds for a requirement. */
+function approvalFiles(ws, req) {
+  try {
+    return fs.readdirSync(ws.abs(ws.workRel(req, 'approvals'))).filter((f) => f.endsWith('.yaml')).length;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * The requirements that wait for a person, split at `hours`: `rows` waited longer (oldest first), `younger`
  * counts the others. Read from this checkout, the other worktrees of the repository (unless `otherWorktrees`
@@ -80,13 +90,31 @@ export function overdue(ws, { now = new Date().toISOString(), hours = DEFAULT_HO
     const wait = waitOf(rws, st, cfg, extra);
     return wait ? { ...wait, since: waitSince(st), phase: st.phase ?? '', status: st.status } : null;
   };
-  const board = buildBoard(ws, { otherWorktrees, only: (rws, st) => describe(rws, st) });
-  for (const r of board.rows) found.push({ req: r.req, title: r.title ?? '', ...r.kept, where: r.worktree.here ? '' : r.worktree.path });
-  const known = new Set(buildBoard(ws, { otherWorktrees }).rows.map((r) => r.req));
-  for (const r of remoteStates(ws, known)) {
+  const remote = new Map(remoteStates(ws, new Set()).map((r) => [r.req, r]));
+  const fromRemote = (r) => {
     const wait = describe(ws, r.st, { records: r.records });
     if (wait) found.push({ req: r.req, title: r.st.title ?? '', ...wait, ref: r.ref });
+  };
+  const board = buildBoard(ws, { otherWorktrees, only: (rws, st) => ({ rws, st }) });
+  const local = new Set();
+  for (const row of board.rows) {
+    local.add(row.req);
+    const { rws, st } = row.kept;
+    const r = remote.get(row.req);
+    const [mine, theirs] = [st.history?.length ?? 0, r?.st.history?.length ?? -1];
+    // The history only grows, so the longer one is the newer copy. A checkout of the base branch keeps the
+    // state the requirement had when its pull request was merged (still at the PR gate) until the knowledge
+    // branch is merged too: there the remote branch says where the requirement stands.
+    if (theirs > mine) {
+      fromRemote(r);
+      continue;
+    }
+    // the same step on both sides: the votes pushed by other people count as well
+    const extra = theirs === mine && r.records.length >= approvalFiles(rws, row.req) ? { records: r.records } : {};
+    const wait = describe(rws, st, extra);
+    if (wait) found.push({ req: row.req, title: row.title ?? '', ...wait, where: row.worktree.here ? '' : row.worktree.path });
   }
+  for (const r of remote.values()) if (!local.has(r.req)) fromRemote(r);
   const limit = hours * 3600 * 1000;
   const rows = [];
   let younger = 0;
@@ -105,7 +133,8 @@ const whatAndWho = (r) => `${r.what}${r.who ? `: ${r.who}` : ''}`;
 /** The text sent through notify for one row (notify puts the requirement in front). */
 export function reminderMessage(r) {
   const what = r.kind === 'blocked' ? `${r.what}${r.who ? ` (${r.who})` : ''}` : `for ${whatAndWho(r)}`;
-  return `waits ${r.waited} ${what} - run \`${r.next}\``;
+  // no backticks: the text goes into a shell command line
+  return `waits ${r.waited} ${what} - run: ${r.next}`;
 }
 
 /** The line of `aiws remind` for one row. */
